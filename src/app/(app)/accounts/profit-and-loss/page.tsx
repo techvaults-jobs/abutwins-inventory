@@ -1,0 +1,156 @@
+import Link from "next/link"
+import { redirect } from "next/navigation"
+import { getProfitAndLoss } from "@/app/actions/accounts"
+import { ExportCsv } from "@/components/export-csv"
+import { PeriodPicker } from "@/components/period-picker"
+import { PrintButton } from "@/components/print-button"
+import { PageHeader, StatCard } from "@/components/shared"
+import { asReportRange, isWatDayKey, watDayKey } from "@/lib/lagos-day"
+import { formatCurrency, labelize } from "@/lib/utils"
+import { Columns, Heading, Move, periodLabel, Row, Statement, Total } from "../statement"
+
+export const dynamic = "force-dynamic"
+
+function pct(value: number) {
+  return `${Math.round(value * 10) / 10}%`
+}
+
+export default async function ProfitAndLossPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string; date?: string; from?: string }>
+}) {
+  const params = await searchParams
+  const range = asReportRange(params.range)
+  const date = params.date && isWatDayKey(params.date) ? params.date : watDayKey()
+  const from = range === "custom" && params.from && isWatDayKey(params.from) ? params.from : undefined
+  const data = await getProfitAndLoss(range, date, from)
+  if (!data) redirect("/dashboard")
+  const { now, before } = data
+
+  const nowLabel = periodLabel(now.from, now.to)
+  const beforeLabel = periodLabel(before.from, before.to)
+  const labels = [nowLabel, beforeLabel, "Change"]
+
+  // Every bill category in either period, so the two columns line up.
+  const categories = [...new Set([...now.expenses.map((row) => row.category), ...before.expenses.map((row) => row.category)])]
+  const billOf = (p: typeof now, category: string) => p.expenses.find((row) => row.category === category)?.amount ?? 0
+
+  const line = (label: string, a: number, b: number, goodWhenUp = true) => [label, String(Math.round(a)), String(Math.round(b)), goodWhenUp ? "" : "cost"]
+  const csv = [
+    ["Line", nowLabel, beforeLabel, ""],
+    line("Sales on invoices", now.invoiceTotal, before.invoiceTotal),
+    line("Less goods returned", -now.returned, -before.returned),
+    line("Less tax on invoices", -now.tax, -before.tax),
+    line("Other invoice differences", -now.otherDifference, -before.otherDifference),
+    line("Net sales", now.netSales, before.netSales),
+    line("Cost of the goods sold", -now.cost, -before.cost),
+    line("Gross profit", now.gross, before.gross),
+    ...categories.map((category) => line(`Shop bills: ${labelize(category)}`, -billOf(now, category), -billOf(before, category))),
+    line("Total shop bills", -now.operating, -before.operating),
+    line("Stock found on counts", now.countsFound, before.countsFound),
+    line("Stock missing on counts", -now.countsLost, -before.countsLost),
+    line("Net profit", now.net, before.net),
+  ]
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Profit & loss"
+        backHref="/accounts"
+        description={`What the business made in the period, and what it cost to make it. ${data.scope}. Sales and cost agree with the Profit page; shop bills are the approved ones dated in the period.`}
+        actions={
+          <>
+            <ExportCsv filename={`profit-and-loss-${now.from}-${now.to}.csv`} label="Extract" rows={csv} />
+            <PrintButton label="Print / Save PDF" />
+          </>
+        }
+      />
+      <div className="print:hidden">
+        <PeriodPicker range={range} from={now.from} date={now.to} />
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard lead label="Net profit" value={formatCurrency(now.net)} tone={now.net < 0 ? "danger" : "neutral"} hint={`${pct(now.netMargin)} of net sales`} note={<Move now={now.net} before={before.net} />} />
+        <StatCard label="Net sales" value={formatCurrency(now.netSales)} hint={`${now.invoices} invoices, ${now.pieces} pieces`} note={<Move now={now.netSales} before={before.netSales} />} />
+        <StatCard label="Gross profit" value={formatCurrency(now.gross)} hint={`${pct(now.grossMargin)} margin`} note={<Move now={now.gross} before={before.gross} />} />
+        <StatCard label="Shop bills" value={formatCurrency(now.operating)} hint={`${now.netSales > 0 ? pct((now.operating / now.netSales) * 100) : "0%"} of net sales`} note={<Move now={now.operating} before={before.operating} goodWhenUp={false} />} />
+      </div>
+
+      <Statement
+        title="Profit and loss"
+        term="Income statement"
+        description={`${nowLabel}, compared with ${range === "month" ? "the same days of last month" : "the same number of days just before"}. Amounts in brackets come off.`}
+      >
+        <Columns labels={labels} />
+        <tbody>
+          <Heading span={4}>Sales</Heading>
+          <Row label="Sales on invoices" hint="Every completed invoice, as written. The Total sales on Reports." href="/sales" values={[now.invoiceTotal, before.invoiceTotal, <Move key="m" now={now.invoiceTotal} before={before.invoiceTotal} />]} />
+          <Row indent label="Less goods returned for a refund or credit note" values={[-now.returned, -before.returned, ""]} />
+          {now.tax || before.tax ? <Row indent label="Less tax on the invoices" values={[-now.tax, -before.tax, ""]} /> : null}
+          {now.otherDifference || before.otherDifference ? (
+            <Row indent label="Invoices whose lines and total disagree" hint="Listed on the Profit page so they can be corrected." href="/profits" values={[-now.otherDifference, -before.otherDifference, ""]} />
+          ) : null}
+          <Row strong label="Net sales" values={[now.netSales, before.netSales, <Move key="m" now={now.netSales} before={before.netSales} />]} />
+          <Row label="Cost of the goods sold" hint="What the sold items cost us, as copied onto each sale on the day it sold." href="/profits" values={[-now.cost, -before.cost, <Move key="m" now={now.cost} before={before.cost} goodWhenUp={false} />]} />
+          <Row strong label={`Gross profit (${pct(now.grossMargin)})`} values={[now.gross, before.gross, <Move key="m" now={now.gross} before={before.gross} />]} />
+
+          <Heading span={4}>Shop bills (running costs)</Heading>
+          {categories.length === 0 ? (
+            <Row indent label="No approved shop bills in either period" values={[0, 0, ""]} />
+          ) : (
+            categories.map((category) => (
+              <Row
+                key={category}
+                indent
+                label={labelize(category)}
+                href="/expenses"
+                values={[-billOf(now, category), -billOf(before, category), <Move key="m" now={billOf(now, category)} before={billOf(before, category)} goodWhenUp={false} />]}
+              />
+            ))
+          )}
+          <Row strong label="Total shop bills" values={[-now.operating, -before.operating, <Move key="m" now={now.operating} before={before.operating} goodWhenUp={false} />]} />
+
+          {now.countsFound || now.countsLost || before.countsFound || before.countsLost ? (
+            <>
+              <Heading span={4}>Stock counts</Heading>
+              <Row indent label="Stock found on counts, at cost" href="/reconciliation" values={[now.countsFound, before.countsFound, ""]} />
+              <Row indent label="Stock missing on counts, at cost" href="/reconciliation" values={[-now.countsLost, -before.countsLost, ""]} />
+            </>
+          ) : null}
+
+          <Total label={`Net profit (${pct(now.netMargin)})`} values={[now.net, before.net, null]} tone={now.net < 0 ? "bad" : "good"} />
+        </tbody>
+      </Statement>
+
+      {data.allShops && now.byShop.length > 1 ? (
+        <Statement title="By shop" term="Segment results" description="Each shop's own sales, cost and bills for the same period.">
+          <Columns labels={["Net sales", "Cost", "Gross profit", "Margin", "Shop bills", "Net profit"]} />
+          <tbody>
+            {now.byShop.map((row) => (
+              <Row
+                key={row.name}
+                label={row.name}
+                values={[row.sales, -row.cost, row.shopProfit, row.sales > 0 ? pct((row.shopProfit / row.sales) * 100) : "—", -row.expenses, row.net]}
+              />
+            ))}
+            <Total
+              label="All shops"
+              values={[now.netSales, -now.cost, now.gross, null, -now.operating, now.gross - now.operating]}
+            />
+          </tbody>
+        </Statement>
+      ) : null}
+
+      {now.mismatched.length > 0 ? (
+        <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning print:hidden">
+          {now.mismatched.length} invoice{now.mismatched.length === 1 ? "" : "s"} in the period have lines that do not add up to their total. See them on{" "}
+          <Link href="/profits" className="font-medium underline">
+            Profit
+          </Link>
+          .
+        </p>
+      ) : null}
+    </div>
+  )
+}

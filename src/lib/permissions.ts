@@ -30,6 +30,7 @@ export const VIEW_PERMS = [
   { key: "view.staff", label: "Staff", href: "/staff" },
   { key: "view.access", label: "Who can see what", href: "/staff/access" },
   { key: "view.profits", label: "Profit", href: "/profits" },
+  { key: "view.accounts", label: "Accounts (balance sheet, profit & loss, cash flow)", href: "/accounts" },
   { key: "view.reports", label: "Reports", href: "/reports" },
   { key: "view.audit", label: "Who did what", href: "/audit" },
   { key: "view.notifications", label: "Alerts", href: "/notifications" },
@@ -66,7 +67,7 @@ export const ALL_PERM_KEYS = [...VIEW_PERMS, ...ACTION_PERMS].map((row) => row.k
  * no other role gets them from a database row. See canSeeProfit and
  * canSeeCost in lib/roles.
  */
-export const CEO_ONLY_KEYS: readonly string[] = ["view.profits", "action.see_cost"]
+export const CEO_ONLY_KEYS: readonly string[] = ["view.profits", "view.accounts", "action.see_cost"]
 
 /**
  * Pages made of the business's totals (Business today): the CEO, the

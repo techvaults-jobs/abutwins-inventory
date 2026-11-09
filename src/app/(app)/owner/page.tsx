@@ -1,3 +1,5 @@
+import Link from "next/link"
+import { Lightbulb } from "lucide-react"
 import { redirect } from "next/navigation"
 import { MOVE_WORDS } from "@/lib/stock-moves"
 import { getOwnerBoard } from "@/app/actions/owner-board"
@@ -134,7 +136,20 @@ export default async function OwnerBoardPage() {
       <PageHeader
         title="Business today"
         description={`${formatWatLong(board.day)} · ${board.allShops ? "every shop" : board.shops[0]?.shop ?? "this shop"}`}
-        actions={<UpdatedStamp at={new Date().toISOString()} />}
+        actions={
+          <>
+            {board.canSeeProfit ? (
+              <Link
+                href="/owner/insights"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-muted"
+              >
+                <Lightbulb className="h-4 w-4" aria-hidden />
+                Business insights
+              </Link>
+            ) : null}
+            <UpdatedStamp at={new Date().toISOString()} />
+          </>
+        }
       />
 
       {/* What the owner asks first: what is in the shop, what left today. */}

@@ -24,6 +24,7 @@ const VIEW_HREFS = [
   "/staff/access",
   "/staff",
   "/profits",
+  "/accounts",
   "/reports",
   "/audit",
   "/notifications",

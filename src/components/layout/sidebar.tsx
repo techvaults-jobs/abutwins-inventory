@@ -169,7 +169,14 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
                       href={item.href}
                       name={item.name}
                       icon={item.icon}
-                      active={isOnItem(pathname, item.href)}
+                      // Business insights sits under Business today's address:
+                      // only the closest item in the group lights up.
+                      active={
+                        isOnItem(pathname, item.href) &&
+                        !group.items.some(
+                          (other) => other.href.length > item.href.length && isOnItem(pathname, other.href)
+                        )
+                      }
                       onNavigate={() => setSidebar(false)}
                       pinned={pins.includes(item.href)}
                       onPin={() => togglePin(item.href)}

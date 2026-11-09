@@ -220,3 +220,19 @@ export function linkPeriod(params: { range?: string; from?: string; date?: strin
   }
   return { range, from: window?.from ?? date, date: window?.to ?? date, window, label, holds }
 }
+
+/**
+ * The period a figure is compared with. "This month so far" is set against
+ * the same days of last month (1–9 November against 1–9 October), never the
+ * whole of last month: nine days against thirty-one made every change read
+ * as a collapse or a boom. Any other period is set against the same number
+ * of days just before it.
+ */
+export function comparisonWindow(period: { from: string; to: string }, range: ReportRange) {
+  if (range !== "month") return reportPreviousWindow(period, range)
+  const lastTo = shiftWatDay(`${period.from.slice(0, 8)}01`, -1)
+  const lastFrom = `${lastTo.slice(0, 8)}01`
+  const sameDay = shiftWatDay(lastFrom, Number(period.to.slice(8, 10)) - 1)
+  const to = sameDay > lastTo ? lastTo : sameDay
+  return { from: lastFrom, to, start: watBounds(lastFrom).start, end: watBounds(to).end }
+}
