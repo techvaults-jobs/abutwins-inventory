@@ -57,11 +57,6 @@ export default async function BooksCheckPage({
             </div>
           }
         />
-        <p className="text-sm">
-          <Link href="/audit" className="text-primary">Who did what</Link>
-          {" · "}
-          <Link href="/reports" className="text-primary">Reports</Link>
-        </p>
 
         <form className="surface-card grid gap-3 p-4 md:grid-cols-[1fr_150px_160px_160px_auto] md:items-end">
           <label className="text-sm">

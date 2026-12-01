@@ -84,18 +84,18 @@ export default async function ProfitAndLossPage({
       >
         <Columns labels={labels} />
         <tbody>
-          <Heading span={4}>Sales</Heading>
+          <Heading span={4}>Revenue</Heading>
           <Row label="Sales on invoices" hint="Every completed invoice, as written. The Total sales on Reports." href="/sales" values={[now.invoiceTotal, before.invoiceTotal, <Move key="m" now={now.invoiceTotal} before={before.invoiceTotal} />]} />
           <Row indent label="Less goods returned for a refund or credit note" values={[-now.returned, -before.returned, ""]} />
           {now.tax || before.tax ? <Row indent label="Less tax on the invoices" values={[-now.tax, -before.tax, ""]} /> : null}
           {now.otherDifference || before.otherDifference ? (
             <Row indent label="Invoices whose lines and total disagree" hint="Listed on the Profit page so they can be corrected." href="/profits" values={[-now.otherDifference, -before.otherDifference, ""]} />
           ) : null}
-          <Row strong label="Net sales" values={[now.netSales, before.netSales, <Move key="m" now={now.netSales} before={before.netSales} />]} />
-          <Row label="Cost of the goods sold" hint="What the sold items cost us, as copied onto each sale on the day it sold." href="/profits" values={[-now.cost, -before.cost, <Move key="m" now={now.cost} before={before.cost} goodWhenUp={false} />]} />
+          <Row strong label="Revenue (net sales)" values={[now.netSales, before.netSales, <Move key="m" now={now.netSales} before={before.netSales} />]} />
+          <Row label="Cost of sales" hint="What the sold items cost us, as copied onto each sale on the day it sold." href="/profits" values={[-now.cost, -before.cost, <Move key="m" now={now.cost} before={before.cost} goodWhenUp={false} />]} />
           <Row strong label={`Gross profit (${pct(now.grossMargin)})`} values={[now.gross, before.gross, <Move key="m" now={now.gross} before={before.gross} />]} />
 
-          <Heading span={4}>Shop bills (running costs)</Heading>
+          <Heading span={4}>Operating expenses (shop bills)</Heading>
           {categories.length === 0 ? (
             <Row indent label="No approved shop bills in either period" values={[0, 0, ""]} />
           ) : (
@@ -109,17 +109,23 @@ export default async function ProfitAndLossPage({
               />
             ))
           )}
-          <Row strong label="Total shop bills" values={[-now.operating, -before.operating, <Move key="m" now={now.operating} before={before.operating} goodWhenUp={false} />]} />
+          <Row strong label="Total operating expenses" values={[-now.operating, -before.operating, <Move key="m" now={now.operating} before={before.operating} goodWhenUp={false} />]} />
+          <Row
+            strong
+            label="Operating profit"
+            hint="Gross profit less running costs, before stock count gains and losses."
+            values={[now.gross - now.operating, before.gross - before.operating, <Move key="m" now={now.gross - now.operating} before={before.gross - before.operating} />]}
+          />
 
           {now.countsFound || now.countsLost || before.countsFound || before.countsLost ? (
             <>
-              <Heading span={4}>Stock counts</Heading>
+              <Heading span={4}>Other gains and losses (stock counts)</Heading>
               <Row indent label="Stock found on counts, at cost" href="/reconciliation" values={[now.countsFound, before.countsFound, ""]} />
               <Row indent label="Stock missing on counts, at cost" href="/reconciliation" values={[-now.countsLost, -before.countsLost, ""]} />
             </>
           ) : null}
 
-          <Total label={`Net profit (${pct(now.netMargin)})`} values={[now.net, before.net, null]} tone={now.net < 0 ? "bad" : "good"} />
+          <Total label={`Net profit for the period (${pct(now.netMargin)})`} values={[now.net, before.net, null]} tone={now.net < 0 ? "bad" : "good"} />
         </tbody>
       </Statement>
 

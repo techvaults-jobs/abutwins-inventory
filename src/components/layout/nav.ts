@@ -46,6 +46,8 @@ import {
   Wallet,
   Wrench,
   ClipboardList,
+  Fingerprint,
+  Siren,
 } from "lucide-react"
 import { edition } from "@/lib/edition"
 import type { LucideIcon } from "lucide-react"
@@ -276,7 +278,17 @@ export const navGroups: NavGroup[] = [
     items: [
       { name: "Business today", href: "/owner", icon: Gauge },
       { name: "Business insights", href: "/owner/insights", icon: Lightbulb },
-      { name: "Who did what", href: "/audit", icon: ScrollText },
+      {
+        name: "Audit",
+        href: "/audit",
+        icon: ScrollText,
+        children: [
+          { name: "Who did what", href: "/audit", icon: ScrollText, hint: "Every important action, sealed against edits" },
+          { name: "Red flags", href: "/audit/red-flags", icon: Siren, hint: "Exceptions found in the records" },
+          { name: "Record trail", href: "/audit/trace", icon: Fingerprint, hint: "The whole story of one invoice, IMEI or bill" },
+          { name: "Check the books", href: "/audit/books", icon: Scale, hint: "The official money paper for a shop and period" },
+        ],
+      },
       { name: "Alerts", href: "/notifications", icon: Bell },
     ],
   },

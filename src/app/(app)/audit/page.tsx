@@ -7,6 +7,9 @@ import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { statusLabel } from "@/lib/status"
 import { ROLE_LABELS } from "@/lib/roles"
+import { getRedFlagReport, verifyWholeTrail } from "@/app/actions/audit-centre"
+import { ActionForm } from "@/components/action-form"
+import { formatCurrency } from "@/lib/utils"
 
 const ACTIONS = ["LOGIN", "LOGOUT", "CREATE", "UPDATE", "DELETE", "APPROVE", "REJECT", "EXPORT", "IMPORT", "DENIED", "VIEW"]
 
@@ -16,7 +19,7 @@ export default async function AuditPage({
   searchParams: Promise<{ q?: string; action?: string; risk?: string; userId?: string; role?: string; result?: string; from?: string; to?: string; views?: string }>
 }) {
   const filters = await searchParams
-  const [data, books] = await Promise.all([getAuditMonitor(filters), getBooksCheck()])
+  const [data, books, flags] = await Promise.all([getAuditMonitor(filters), getBooksCheck(), getRedFlagReport({ window: "7" })])
 
   return (
     <div className="space-y-6">
@@ -25,19 +28,42 @@ export default async function AuditPage({
         description="Who did an important action, when, and what changed."
         actions={
           <div className="flex flex-wrap gap-2">
-            <a href="/audit/books" className="inline-flex min-h-11 items-center rounded-xl border border-border px-3 text-sm">
-              Check the books
-            </a>
             <AuditExportButton filters={filters} />
           </div>
         }
       />
 
-      <div className={`rounded-xl px-4 py-3 text-sm ${data.integrity.ok ? "bg-success-soft text-success" : "bg-danger-soft text-danger"}`}>
-        {data.integrity.ok
-          ? `Audit trail verified. ${data.integrity.checked} cryptographically sealed records validated. Log immutability guaranteed.`
-          : "Audit integrity exception: detected unauthorized modification in sealed audit chain. Contact security administrator."}
+
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm ${data.integrity.ok ? "bg-success-soft text-success" : "bg-danger-soft text-danger"}`}>
+        <p>
+          {data.integrity.ok
+            ? `Sealed trail intact: the newest ${data.integrity.checked.toLocaleString("en-NG")} records match their seals, so none was edited or removed.`
+            : "A sealed record does not match its seal: something in the trail was edited or removed. Tell the main admin and the auditor."}
+        </p>
+        <ActionForm action={verifyWholeTrail} submit="Check the whole trail" pendingLabel="Checking every record" successMessage="Trail checked" variant="outline" size="sm" buttonClassName="" resetOnSuccess={false}>
+          {null}
+        </ActionForm>
       </div>
+
+      {flags && flags.report.totals.count > 0 ? (
+        <a href="/audit/red-flags?window=7" className="block rounded-xl border border-danger/25 bg-danger-soft/40 px-4 py-3 text-sm transition-colors hover:border-danger/50">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="font-medium text-danger">
+              {flags.report.totals.count} red flag{flags.report.totals.count === 1 ? "" : "s"} in the last 7 days
+              {flags.report.totals.high ? `, ${flags.report.totals.high} high` : ""}
+            </p>
+            <span className="text-primary">Open Red flags</span>
+          </div>
+          <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
+            {flags.report.flags.slice(0, 3).map((flag) => (
+              <li key={flag.id} className="truncate">
+                · {flag.title}
+                {flag.amount != null && flag.amount > 0.5 ? ` (${formatCurrency(flag.amount)})` : ""}
+              </li>
+            ))}
+          </ul>
+        </a>
+      ) : null}
       {books ? (
         <a
           href="/audit/books"

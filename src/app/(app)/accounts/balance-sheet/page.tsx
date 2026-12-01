@@ -12,6 +12,7 @@ import { ROLE_LABELS } from "@/lib/roles"
 import { cn } from "@/lib/utils"
 import type { UserRole } from "@prisma/client"
 import { CloseBooksForm, SignOffForm } from "../close-forms"
+import { SheetAnalysis } from "./sheet-analysis"
 import { Columns, Heading, naira, periodLabel, Row, Statement, Total } from "../statement"
 
 export const dynamic = "force-dynamic"
@@ -128,6 +129,8 @@ export default async function BalanceSheetPage({ searchParams }: { searchParams:
           ) : null}
         </div>
       </div>
+
+      {sheet.analysis ? <SheetAnalysis sheet={sheet} analysis={sheet.analysis} /> : null}
 
       {sheet.shopStock.rows.length > 1 || sheet.shopStock.transfers > 0 ? (
         <Statement

@@ -9,6 +9,7 @@ import { isShopOwner } from "@/lib/roles"
 import { viewBranchFilter } from "@/lib/branch-scope"
 import { writeAudit } from "@/lib/audit"
 import { customersOwing } from "@/lib/owed"
+import { invoiceDues } from "@/lib/account-settled"
 import { money } from "@/lib/utils"
 import { openingStockPurchaseWhere, payablePurchaseWhere, purchaseBalance, SUPPLIER_PAYMENT_NOTE } from "@/lib/purchase-money"
 import { listAdjustments } from "@/lib/books-data"
@@ -18,6 +19,7 @@ import {
   comparisonWindow,
   isWatDayKey,
   reportPeriodWindow,
+  shiftWatDay,
   watBounds,
   watDayKey,
   type ReportRange,
@@ -336,6 +338,139 @@ async function supplierMovesSince(branchId: string | null, day: string) {
 
 export type EquityLine = { key: string; label: string; hint: string; amount: number; href?: string; children?: Array<{ label: string; amount: number }> }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+const AGE_BANDS = ["0–30 days", "31–60 days", "61–90 days", "Over 90 days"] as const
+const ageBand = (days: number) => (days <= 30 ? 0 : days <= 60 ? 1 : days <= 90 ? 2 : 3)
+
+/**
+ * The notes and ratios that go with the balance sheet, written for a phone
+ * and gadget business: how fast stock turns into money, how long customers
+ * take to pay, how long phones sit on the shelf, and who owes the most.
+ */
+async function sheetAnalysis(input: {
+  branchId: string | null
+  owing: Awaited<ReturnType<typeof customersOwing>>
+  stock: number
+  receivable: number
+  payable: number
+  cash: number
+  creditors: Array<{ id: string; name: string; owed: number }>
+}) {
+  const { branchId, owing } = input
+  const today = watDayKey()
+  const from90 = shiftWatDay(today, -89)
+  const now = Date.now()
+
+  const [last90, bought90, units, openInvoices] = await Promise.all([
+    profitAndLossFor({ from: from90, to: today, start: watBounds(from90).start, end: watBounds(today).end }, branchId),
+    prisma.purchase.aggregate({
+      where: { ...(branchId ? { branchId } : {}), ...payablePurchaseWhere, createdAt: { gte: watBounds(from90).start } },
+      _sum: { totalAmount: true },
+    }),
+    // Phones and laptops on the shelf, each at what it cost: the money tied up
+    // in stock that has not sold.
+    prisma.imeiRecord.findMany({
+      where: { status: "IN_STOCK", ...(branchId ? { branchId } : {}) },
+      select: { imei1: true, createdAt: true, product: { select: { name: true, costPrice: true } }, branch: { select: { name: true } } },
+    }),
+    owing.length
+      ? prisma.sale.findMany({
+          where: {
+            status: "COMPLETED",
+            customerId: { in: owing.map((row) => row.id) },
+            paidAmount: { lt: prisma.sale.fields.totalAmount },
+            ...(branchId ? { branchId } : {}),
+          },
+          select: { id: true, customerId: true, status: true, totalAmount: true, paidAmount: true, saleDate: true },
+        })
+      : Promise.resolve([]),
+  ])
+
+  // Receivables by how long they have been owed. Each customer's balance sits
+  // on their newest unpaid invoices first (older ones were cleared first);
+  // what no invoice explains is debt carried in or left by an exchange.
+  const dues = await invoiceDues(openInvoices)
+  const byCustomer = new Map<string, typeof openInvoices>()
+  for (const sale of openInvoices) {
+    const list = byCustomer.get(sale.customerId as string) ?? []
+    list.push(sale)
+    byCustomer.set(sale.customerId as string, list)
+  }
+  const receivableAge = AGE_BANDS.map((band) => ({ band, amount: 0, customers: 0 }))
+  let offInvoice = 0
+  for (const person of owing) {
+    let left = person.owed
+    const seen = new Set<number>()
+    const invoices = (byCustomer.get(person.id) ?? []).sort((a, b) => b.saleDate.getTime() - a.saleDate.getTime())
+    for (const invoice of invoices) {
+      if (left <= 0.005) break
+      const due = dues.get(invoice.id)?.due ?? 0
+      if (due <= 0.005) continue
+      const portion = Math.min(due, left)
+      const band = ageBand(Math.floor((now - invoice.saleDate.getTime()) / DAY_MS))
+      receivableAge[band].amount += portion
+      if (!seen.has(band)) receivableAge[band].customers += 1
+      seen.add(band)
+      left -= portion
+    }
+    if (left > 0.005) offInvoice += left
+  }
+
+  const stockAge = AGE_BANDS.map((band) => ({ band, amount: 0, units: 0 }))
+  for (const unit of units) {
+    const band = ageBand(Math.floor((now - unit.createdAt.getTime()) / DAY_MS))
+    stockAge[band].amount += money(unit.product.costPrice)
+    stockAge[band].units += 1
+  }
+  const oldestUnits = units
+    .slice()
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+    .slice(0, 8)
+    .map((unit) => ({
+      label: unit.product.name,
+      imei: unit.imei1,
+      shop: unit.branch.name,
+      days: Math.floor((now - unit.createdAt.getTime()) / DAY_MS),
+      cost: money(unit.product.costPrice),
+    }))
+
+  const currentAssets = input.cash + input.receivable + input.stock
+  const currentLiabilities = input.payable
+  const ratio = (top: number, bottom: number) => (bottom > 0.5 ? top / bottom : null)
+  const perDay = (amount: number) => amount / 90
+  const days = (balance: number, flow: number) => (perDay(flow) > 0.5 ? balance / perDay(flow) : null)
+
+  return {
+    window: { from: from90, to: today },
+    workingCapital: currentAssets - currentLiabilities,
+    currentRatio: ratio(currentAssets, currentLiabilities),
+    quickRatio: ratio(currentAssets - input.stock, currentLiabilities),
+    cashRatio: ratio(input.cash, currentLiabilities),
+    // How many days of sales the stock on the shelf would last, at cost.
+    stockDays: days(input.stock, last90.cost),
+    // How many days of sales customers owe us.
+    debtorDays: days(input.receivable, last90.netSales),
+    // How many days of buying we still owe suppliers for.
+    creditorDays: days(input.payable, money(bought90._sum.totalAmount)),
+    grossMargin90: last90.grossMargin,
+    receivableAge,
+    receivableOffInvoice: offInvoice,
+    stockAge,
+    phoneUnits: units.length,
+    oldestUnits,
+    topDebtors: owing
+      .slice()
+      .sort((a, b) => b.owed - a.owed)
+      .slice(0, 8)
+      .map((row) => ({ id: row.id, name: row.name, shop: row.branch?.name ?? "", amount: row.owed })),
+    topCreditors: input.creditors
+      .slice()
+      .sort((a, b) => b.owed - a.owed)
+      .slice(0, 8)
+      .map((row) => ({ id: row.id, name: row.name, amount: row.owed })),
+  }
+}
+
 async function buildBalanceSheet(user: Viewer, asOfInput?: string) {
   const today = watDayKey()
   const asOf = asOfInput && isWatDayKey(asOfInput) && asOfInput < today ? asOfInput : today
@@ -626,6 +761,10 @@ async function buildBalanceSheet(user: Viewer, asOfInput?: string) {
     totalLiabilities,
     totalEquity: worth,
     worth,
+    // Ratios and notes for today's sheet; a past date has no stock or debt ages to give.
+    analysis: past
+      ? null
+      : await sheetAnalysis({ branchId, owing, stock: stockTotal, receivable, payable, cash: cash + bank, creditors: finance.creditors }),
     cashHeldForBills: past ? 0 : finance.cashHeldForBills,
     shopStock: {
       rows: stockByShop,

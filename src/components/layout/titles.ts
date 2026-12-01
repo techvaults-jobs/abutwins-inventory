@@ -51,6 +51,8 @@ export const pageTitles: Record<string, string> = {
   "/reports": "Reports",
   "/audit": "Who did what",
   "/audit/books": "Check the books",
+  "/audit/red-flags": "Red flags",
+  "/audit/trace": "Record trail",
   "/notifications": "Alerts",
   "/settings": "Settings",
   "/settings/rules": "Selling rules",
