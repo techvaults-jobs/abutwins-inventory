@@ -24,6 +24,7 @@ import { NotificationBell } from "@/components/notifications/notification-bell"
 import { BrandMark } from "@/components/brand-mark"
 import { edition } from "@/lib/edition"
 import Link from "next/link"
+import { LiveSyncStatus } from "@/components/live-sync-status"
 
 /**
  * The top bar carries the page name on the left and the few controls that are
@@ -152,6 +153,8 @@ export function Header({
             <ShopSwitch branches={shops.branches} active={shops.active} className="inline-flex" />
           </div>
         ) : null}
+        {/* Live: this screen follows every shop in real time; see LiveSync. */}
+        <LiveSyncStatus />
         {/* The network dot lands here; see NetworkStatusIndicator. */}
         <span id="network-slot" className="contents" />
 

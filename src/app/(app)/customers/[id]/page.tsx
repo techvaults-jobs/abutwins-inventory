@@ -10,7 +10,8 @@ import { formatCurrency, formatDate, money } from "@/lib/utils"
 import { warrantyState } from "@/lib/warranty"
 import { statusLabel } from "@/lib/status"
 import { prisma } from "@/lib/prisma"
-import { dueAfterReturns, returnedValueBySale } from "@/lib/returned-value"
+import { returnedValueBySale } from "@/lib/returned-value"
+import { invoiceDues } from "@/lib/account-settled"
 import { cn } from "@/lib/utils"
 import { canApprove, canHardDelete, isShopOwner } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
@@ -56,7 +57,13 @@ export default async function CustomerDetailPage({
   })
   // What returns took off each invoice, so a returned sale reads as returned,
   // not as still owing.
-  const returned = await returnedValueBySale(prisma, customer.sales.map((sale) => sale.id))
+  const [returned, dues] = await Promise.all([
+    returnedValueBySale(prisma, customer.sales.map((sale) => sale.id)),
+    // Each invoice read against this account, so the list below adds up to the
+    // balance at the top: what an exchange, a credit or a payment on the
+    // account cleared shows as cleared, not as still owing.
+    invoiceDues(customer.sales),
+  ])
   // Return lines written before they were split read "Refund" even when nothing
   // was paid back. Money only left if the ledger has a pay-out for that return.
   const returnRefs = customer.ledgerEntries
@@ -197,7 +204,9 @@ export default async function CustomerDetailPage({
             {customer.sales.map((sale) => {
               const back = returned.get(sale.id) ?? 0
               const cancelled = sale.status === "CANCELLED"
-              const due = cancelled ? 0 : dueAfterReturns(sale, back)
+              const owed = dues.get(sale.id)
+              const due = cancelled ? 0 : owed?.due ?? 0
+              const onAccount = cancelled ? 0 : owed?.onAccount ?? 0
               const fullyReturned = back > 0 && back >= money(sale.totalAmount) - 0.005
               return (
               <div key={sale.id} className="flex items-start justify-between gap-3 border-b border-border/70 pb-3 last:border-0 last:pb-0">
@@ -214,6 +223,10 @@ export default async function CustomerDetailPage({
                     <p className="text-xs text-muted-foreground">Cancelled, not counted</p>
                   ) : due > 0.005 ? (
                     <p className="text-xs text-warning">Still {formatCurrency(due)}</p>
+                  ) : onAccount > 0.005 ? (
+                    <p className="text-xs text-success" title="Cleared on this customer's account: an exchange, a credit or money paid on the account">
+                      Cleared on account
+                    </p>
                   ) : fullyReturned && money(sale.paidAmount) <= 0 ? (
                     <p className="text-xs text-success">Nothing owed</p>
                   ) : (

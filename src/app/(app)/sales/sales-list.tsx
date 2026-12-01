@@ -1,9 +1,9 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ExternalLink, FileSpreadsheet } from "lucide-react"
+import { ArrowLeftRight, ExternalLink, FileSpreadsheet, History, Loader2, Search, Undo2, X } from "lucide-react"
 import { DataTable, type DataColumn } from "@/components/data-table"
 import { DayRangeFilter } from "@/components/day-range-filter"
 import { FilterChips } from "@/components/filter-chips"
@@ -16,6 +16,7 @@ import { statusLabel } from "@/lib/status"
 import { cn, formatCurrency, formatCurrencyShort } from "@/lib/utils"
 import { PaymentTrail } from "@/components/payment-trail"
 import { trailText, type PaymentStep } from "@/lib/payment-trail"
+import type { SaleComeback } from "@/lib/sale-comebacks"
 
 export type SaleRow = {
   id: string
@@ -32,6 +33,16 @@ export type SaleRow = {
   soldBy: string | null
   /** What finished refunds and credit notes took off this sale. */
   returned: number
+  /**
+   * Part of what the invoice says is owed that the customer's account has
+   * already cleared: an exchange difference, a credit, an opening balance or
+   * money paid on the account (see account-settled).
+   */
+  onAccount: number
+  /** Really still owed on this sale, after returns and the account. */
+  due: number
+  /** Finished returns and exchanges on this sale, oldest first. */
+  comebacks: SaleComeback[]
   /** Every payment reference on the sale (transfer description, POS code), latest first. */
   paymentRefs: string[]
   /** Each time money was taken on the sale, in order: at the till, then each part payment. */
@@ -41,13 +52,26 @@ export type SaleRow = {
   items: Array<{ id: string; name: string; specs: string; imei: string | null; quantity: number; unitPrice: number; totalPrice: number }>
 }
 
+const COMEBACK_WORDS: Record<SaleComeback["kind"], string> = {
+  exchange: "Exchanged",
+  refund: "Refunded",
+  credit: "Credit note",
+  restock: "Returned",
+  other: "Returned",
+}
+
 type PayFilter = "all" | "paid" | "part" | "unpaid"
 
-/** Still due on a sale after what came back: the same rule as Customers and Reports. */
+/**
+ * Still due on a sale: the same rule as Customers, Home and Reports. Returns
+ * come off first, then anything the customer's account has already cleared,
+ * so an exchange or a credit settled on the account never leaves the invoice
+ * reading as owing.
+ */
 function saleDue(sale: SaleRow) {
   // A cancelled sale is owed by nobody.
   if (sale.status === "CANCELLED") return 0
-  return Math.max(0, sale.totalAmount - sale.paidAmount - sale.returned)
+  return Math.max(0, sale.due)
 }
 
 /**
@@ -64,7 +88,7 @@ function givenBack(sale: SaleRow) {
 
 function payKey(sale: SaleRow): Exclude<PayFilter, "all"> {
   if (saleDue(sale) <= 0.001) return "paid"
-  if (sale.paidAmount <= 0) return "unpaid"
+  if (sale.paidAmount <= 0 && sale.onAccount <= 0.005) return "unpaid"
   return "part"
 }
 
@@ -104,6 +128,7 @@ function searchText(sale: SaleRow) {
     ...sale.paymentRefs,
     ...sale.payments.map((step) => step.by),
     ...sale.items.flatMap((item) => [item.name, item.specs, item.imei]),
+    ...sale.comebacks.flatMap((row) => [row.number, row.imei, row.replacement, COMEBACK_WORDS[row.kind]]),
   ]
     .filter(Boolean)
     .join(" ")
@@ -121,12 +146,14 @@ function exportRows(rows: SaleRow[]) {
       "Sales",
       "Paid",
       "Returned",
+      "Cleared on account",
       "Still owed",
       "Payment",
       "Bank",
       "Refs",
       "Payments made",
       "Payments step by step",
+      "Returns and exchanges",
       "Status",
     ],
     ...rows.map((sale) => [
@@ -139,27 +166,80 @@ function exportRows(rows: SaleRow[]) {
       sale.totalAmount,
       sale.paidAmount,
       sale.returned,
+      sale.status === "CANCELLED" ? 0 : sale.onAccount,
       Math.max(0, -saleBalance(sale)),
       statusLabel(sale.paymentMethod),
       sale.paymentBank ?? "",
       sale.paymentRefs.join("; "),
       sale.payments.length,
       trailText(sale.payments, formatShopWhen, formatCurrency),
+      sale.comebacks.map(comebackText).join("; "),
       statusLabel(sale.status),
     ]),
   ]
 }
 
-export function SalesList({ sales }: { sales: SaleRow[] }) {
+function comebackText(row: SaleComeback) {
+  const head = `${row.number} ${COMEBACK_WORDS[row.kind]}: ${row.item}${row.imei ? ` (${row.imei})` : ""} ${formatCurrency(row.value)}`
+  if (row.kind !== "exchange") return head
+  const diff =
+    row.difference == null || Math.abs(row.difference) < 0.005
+      ? "even swap"
+      : row.difference > 0
+        ? `buyer added ${formatCurrency(row.difference)}`
+        : `${formatCurrency(-row.difference)} back to the buyer`
+  return `${head} for ${row.replacement ?? "another unit"}${row.replacementValue != null ? ` ${formatCurrency(row.replacementValue)}` : ""}, ${diff}`
+}
+
+export function SalesList({
+  sales,
+  from = "",
+  to = "",
+  q = "",
+  more = false,
+  limit = 500,
+}: {
+  sales: SaleRow[]
+  /** First and last day loaded, from the link. Empty: every day. */
+  from?: string
+  to?: string
+  /** Search run over every sale on the server, from the link. */
+  q?: string
+  /** Older sales exist beyond the ones loaded. */
+  more?: boolean
+  limit?: number
+}) {
   const router = useRouter()
   const [pay, setPay] = useState<PayFilter>("all")
-  const [range, setRange] = useState({ from: "", to: "" })
+  const range = { from, to }
   const [open, setOpen] = useState<SaleRow | null>(null)
   const [query, setQuery] = useState("")
+  const [loading, startLoading] = useTransition()
+
+  // The days, the server search and how many to show live in the link, so the
+  // server loads exactly those sales from every sale on the books, and a
+  // refresh or a shared link shows the same list.
+  function go(next: { from?: string; to?: string; q?: string; limit?: number }) {
+    const params = new URLSearchParams()
+    const nextFrom = next.from ?? from
+    const nextTo = next.to ?? to
+    const nextQ = next.q ?? q
+    if (nextFrom) params.set("from", nextFrom)
+    if (nextTo) params.set("to", nextTo)
+    if (nextQ) params.set("q", nextQ)
+    if (next.limit && next.limit > 500) params.set("limit", String(next.limit))
+    const qs = params.toString()
+    startLoading(() => router.replace(qs ? `/sales?${qs}` : "/sales", { scroll: false }))
+  }
+
+  // An open quick look follows the list: a payment or an exchange saved while
+  // it is open shows in it straight away.
+  const openRow = open ? sales.find((sale) => sale.id === open.id) ?? open : null
 
   const inRange = useMemo(
     () => sales.filter((sale) => matchesDayRange(sale.saleDate, range.from, range.to)),
-    [sales, range]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sales, from, to]
   )
   const filtered = useMemo(
     () => (pay === "all" ? inRange : inRange.filter((sale) => payKey(sale) === pay)),
@@ -192,6 +272,7 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
           acc.sales += sale.totalAmount
           acc.paid += sale.paidAmount
           acc.returned += sale.returned
+          acc.onAccount += sale.onAccount
           // Owed and paid-over kept apart. They used to be added into one
           // balance, so one buyer's overpayment shrank what the others owe.
           acc.owed += saleDue(sale)
@@ -199,7 +280,7 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
           acc.givenBack += givenBack(sale)
           return acc
         },
-        { sales: 0, paid: 0, returned: 0, owed: 0, over: 0, givenBack: 0 }
+        { sales: 0, paid: 0, returned: 0, onAccount: 0, owed: 0, over: 0, givenBack: 0 }
       ),
     [visible]
   )
@@ -215,6 +296,7 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
             {sale.invoiceNumber}
           </Link>
           {sale.status !== "COMPLETED" ? <StatusBadge value={sale.status} /> : null}
+          <ComebackBadge rows={sale.comebacks} />
         </div>
       ),
     },
@@ -283,6 +365,16 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
       sortValue: (sale) => saleBalance(sale),
       cell: (sale) => {
         const balance = saleBalance(sale)
+        if (sale.status !== "CANCELLED" && balance > -0.005 && sale.onAccount > 0.005) {
+          return (
+            <span
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-success-soft px-2 py-0.5 text-xs font-semibold text-success"
+              title={`${formatCurrency(sale.onAccount)} was cleared on ${sale.customer?.name ?? "the buyer"}'s account (an exchange, a credit or money paid on the account). Nothing is owed on this sale.`}
+            >
+              Cleared on account
+            </span>
+          )
+        }
         return <span className={cn("font-semibold", balanceTone(balance))}>{balanceWords(balance)}</span>
       },
     },
@@ -367,11 +459,28 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
         <p className="text-xs text-muted-foreground">
           How it adds up: {formatCurrency(totals.sales - totals.returned)} after returns = {formatCurrency(totals.paid)} received
           {totals.givenBack > 0.005 ? ` − ${formatCurrency(totals.givenBack)} given back on returns` : ""}
+          {totals.onAccount > 0.005 ? ` + ${formatCurrency(totals.onAccount)} cleared on customers' accounts` : ""}
           {" "}+ {formatCurrency(totals.owed)} still owed
           {totals.over > 0.005 ? ` − ${formatCurrency(totals.over)} paid over the bill` : ""}
         </p>
       ) : null}
 
+      {q ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-sm">
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <Search className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+            <span className="min-w-0 truncate">
+              Every sale on the books matching <span className="font-semibold">“{q}”</span>
+              <span className="text-muted-foreground"> · {sales.length}{more ? "+" : ""} found</span>
+            </span>
+          </span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => go({ q: "", limit: 500 })}>
+            <X className="mr-1 h-3.5 w-3.5" aria-hidden /> Clear search
+          </Button>
+        </div>
+      ) : null}
+
+      <div className={cn("transition-opacity duration-small ease-standard", loading && "pointer-events-none opacity-60")} aria-busy={loading}>
       <DataTable
         rows={filtered}
         columns={columns}
@@ -410,7 +519,7 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
                 { key: "unpaid", label: "Unpaid", count: counts.unpaid, tone: "danger" },
               ]}
             />
-            <DayRangeFilter label="When it was sold" from={range.from} to={range.to} onChange={setRange} />
+            <DayRangeFilter label="When it was sold" from={range.from} to={range.to} onChange={(next) => go({ from: next.from, to: next.to, limit: 500 })} />
           </div>
         }
         card={(sale) => {
@@ -420,13 +529,20 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
             subtitle: `${sale.invoiceNumber} · ${formatShopWhen(sale.saleDate)}`,
             value: formatCurrency(sale.totalAmount),
             valueHint:
-              balance < -0.005 ? <span className="text-warning">Owes {formatCurrency(-balance)}</span> : <span className="text-success">Paid</span>,
+              balance < -0.005 ? (
+                <span className="text-warning">Owes {formatCurrency(-balance)}</span>
+              ) : sale.onAccount > 0.005 ? (
+                <span className="text-success">Cleared on account</span>
+              ) : (
+                <span className="text-success">Paid</span>
+              ),
             meta: (
               <>
                 <span>{sale.branch.name}</span>
                 <span>· {statusLabel(sale.paymentMethod)}</span>
                 {sale.paymentBank ? <span className="text-muted-foreground">· {sale.paymentBank}</span> : null}
                 <span>· {sale.items.length} item{sale.items.length === 1 ? "" : "s"}</span>
+                <ComebackBadge rows={sale.comebacks} />
               </>
             ),
           }
@@ -455,26 +571,60 @@ export function SalesList({ sales }: { sales: SaleRow[] }) {
             <td className="hidden xl:table-cell" />
           </tr>
         )}
-        empty={sales.length === 0 ? "No sales on the books yet." : "No sale matches these filters."}
+        empty={
+          sales.length === 0
+            ? q
+              ? `No sale on the books matches “${q}”.`
+              : range.from || range.to
+                ? "No sales on these days."
+                : "No sales on the books yet."
+            : "No sale matches these filters."
+        }
       />
+      </div>
 
-      <Sheet open={Boolean(open)} onOpenChange={(value) => !value && setOpen(null)}>
-        {open ? (
+      {/* What is loaded, said plainly, with a way to the rest. The list used to
+          stop at the newest 500 without a word. */}
+      <div className="flex flex-col items-center gap-2 text-center text-xs text-muted-foreground sm:flex-row sm:justify-between sm:text-left">
+        <span className="inline-flex items-center gap-1.5">
+          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <History className="h-3.5 w-3.5" aria-hidden />}
+          {loading
+            ? "Loading sales…"
+            : more
+              ? `Showing the newest ${sales.length.toLocaleString("en-NG")} sales${range.from || range.to ? " on these days" : ""}. Older ones are on the books too.`
+              : `All ${sales.length.toLocaleString("en-NG")} sale${sales.length === 1 ? "" : "s"}${range.from || range.to ? " on these days" : q ? " found" : " on the books"} are showing.`}
+        </span>
+        <div className="flex flex-wrap justify-center gap-2">
+          {query.trim().length >= 2 && query.trim() !== q && (more || Boolean(q)) ? (
+            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => go({ q: query.trim(), limit: 500 })}>
+              <Search className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Search every sale for “{query.trim()}”
+            </Button>
+          ) : null}
+          {more ? (
+            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => go({ limit: limit + 500 })}>
+              <History className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Show older sales
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      <Sheet open={Boolean(openRow)} onOpenChange={(value) => !value && setOpen(null)}>
+        {openRow ? (
           <SheetContent
-            title={open.invoiceNumber}
-            description={`${formatShopWhen(open.saleDate)} · ${open.branch.name}${open.soldBy ? ` · sold by ${open.soldBy}` : ""}`}
+            title={openRow.invoiceNumber}
+            description={`${formatShopWhen(openRow.saleDate)} · ${openRow.branch.name}${openRow.soldBy ? ` · sold by ${openRow.soldBy}` : ""}`}
             footer={
               <div className="flex gap-2">
-                <Button className="flex-1" onClick={() => router.push(`/sales/${open.id}`)}>
+                <Button className="flex-1" onClick={() => router.push(`/sales/${openRow.id}`)}>
                   <ExternalLink className="mr-1.5 h-4 w-4" /> Open invoice
                 </Button>
-                <Button variant="outline" onClick={() => router.push(`/sales/${open.id}?receipt=1`)}>
+                <Button variant="outline" onClick={() => router.push(`/sales/${openRow.id}?receipt=1`)}>
                   Print receipt
                 </Button>
               </div>
             }
           >
-            <SaleQuickLook sale={open} />
+            <SaleQuickLook sale={openRow} />
           </SheetContent>
         ) : null}
       </Sheet>
@@ -526,6 +676,75 @@ function Figure({
   )
 }
 
+/** "Exchanged" or "Returned" beside an invoice, with the detail on hover. */
+function ComebackBadge({ rows }: { rows: SaleComeback[] }) {
+  if (rows.length === 0) return null
+  const exchanged = rows.some((row) => row.kind === "exchange")
+  const label = exchanged ? (rows.length > 1 ? `Exchanged · ${rows.length}` : "Exchanged") : rows.length > 1 ? `Returned · ${rows.length}` : COMEBACK_WORDS[rows[0].kind]
+  const Icon = exchanged ? ArrowLeftRight : Undo2
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+        exchanged ? "bg-info-soft text-info" : "bg-warning-soft text-warning"
+      )}
+      title={rows.map(comebackText).join("\n")}
+    >
+      <Icon className="h-3 w-3" aria-hidden />
+      {label}
+    </span>
+  )
+}
+
+/** Each return or exchange on the sale, oldest first, as a short timeline. */
+export function ComebackTimeline({ rows, customer }: { rows: SaleComeback[]; customer: string }) {
+  return (
+    <ol className="relative space-y-3 border-l border-border pl-4">
+      {rows.map((row) => {
+        const exchange = row.kind === "exchange"
+        const diff = row.difference ?? 0
+        return (
+          <li key={row.number} className="relative text-sm">
+            <span
+              className={cn(
+                "absolute -left-[21px] top-1 flex h-3 w-3 items-center justify-center rounded-full ring-4 ring-background",
+                exchange ? "bg-info" : "bg-warning"
+              )}
+              aria-hidden
+            />
+            <p className="flex flex-wrap items-center gap-x-2 font-medium">
+              {COMEBACK_WORDS[row.kind]}
+              <span className="font-mono text-xs font-normal text-muted-foreground">{row.number}</span>
+              <span className="text-xs font-normal text-muted-foreground">{formatShopWhen(row.when)}</span>
+            </p>
+            <p className="text-muted-foreground">
+              Came back: {row.item}
+              {row.imei ? <span className="font-mono"> · {row.imei}</span> : null} · {formatCurrency(row.value)}
+            </p>
+            {exchange ? (
+              <>
+                <p className="text-muted-foreground">
+                  Given instead: {row.replacement ?? "another unit"}
+                  {row.replacementValue != null ? ` · ${formatCurrency(row.replacementValue)}` : ""}
+                </p>
+                <p className={cn("text-xs font-medium", Math.abs(diff) < 0.005 ? "text-muted-foreground" : diff > 0 ? "text-warning" : "text-success")}>
+                  {Math.abs(diff) < 0.005
+                    ? "Even swap, no money changed hands"
+                    : diff > 0
+                      ? `${customer} added ${formatCurrency(diff)}; anything not paid then sits on their account`
+                      : `${formatCurrency(-diff)} was due back to ${customer}; anything not paid out sits on their account as credit`}
+                </p>
+              </>
+            ) : row.kind === "restock" ? (
+              <p className="text-xs font-medium text-success">Back on the shelf. What was still owed on it was cleared; nothing paid out.</p>
+            ) : null}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 function SaleQuickLook({ sale }: { sale: SaleRow }) {
   const balance = saleBalance(sale)
   return (
@@ -551,6 +770,14 @@ function SaleQuickLook({ sale }: { sale: SaleRow }) {
         </div>
       </div>
 
+      {sale.status !== "CANCELLED" && sale.onAccount > 0.005 ? (
+        <p className="rounded-xl border border-success/25 bg-success-soft px-3 py-2.5 text-sm text-success">
+          {formatCurrency(sale.onAccount)} of this invoice was cleared on {sale.customer?.name ?? "the buyer"}&apos;s account
+          (an exchange, a credit or money paid on the account).{" "}
+          {balance < -0.005 ? `${formatCurrency(-balance)} is still owed.` : "Nothing is owed on it."}
+        </p>
+      ) : null}
+
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
         <dt className="text-muted-foreground">Buyer</dt>
         <dd className="font-medium">
@@ -575,6 +802,13 @@ function SaleQuickLook({ sale }: { sale: SaleRow }) {
           </>
         ) : null}
       </dl>
+
+      {sale.comebacks.length ? (
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Returns and exchanges</p>
+          <ComebackTimeline rows={sale.comebacks} customer={sale.customer?.name ?? "The buyer"} />
+        </div>
+      ) : null}
 
       <div>
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">How it was paid</p>
