@@ -1,6 +1,9 @@
 [build]
 builder = "NIXPACKS"
-buildCommand = "node scripts/use-postgres-schema.mjs && npx prisma generate && npm run build"
+# The release gate runs here, on Railway's own build: schema valid, types,
+# lint (errors), production build. Any failure stops the deploy and the
+# version already running stays live.
+buildCommand = "npm run deploy:build"
 
 [deploy]
 # The schema guard replaces `prisma db push --accept-data-loss`. It applies
