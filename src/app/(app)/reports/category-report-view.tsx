@@ -51,6 +51,8 @@ export function CategoryReportView({
   report,
   shopLines,
   showCost,
+  showBillValues = showCost,
+  showBuys = true,
   scope,
   periodLabel,
   fileScope,
@@ -58,12 +60,18 @@ export function CategoryReportView({
 }: {
   report: CategoryReport
   shopLines: ShopSaleLine[]
+  /** Cost of what sold and profit. */
   showCost: boolean
+  /** What supplier bills came to (bought, sent back, net bought). See canSeeBillValues. */
+  showBillValues?: boolean
+  /** Bought by category: for someone who may open Goods from supplier. */
+  showBuys?: boolean
   scope: string
   periodLabel: string
   fileScope: string
   scopeKey: string
 }) {
+  const showBills = showCost || showBillValues
   const [open, setOpen] = useState<Open>(null)
   const salesTotal = useMemo(() => totalOf(report.sales, SALES_KEYS), [report.sales])
   const buysTotal = useMemo(() => totalOf(report.buys, BUY_KEYS), [report.buys])
@@ -90,16 +98,16 @@ export function CategoryReportView({
   const buysHeader = [
     "Category",
     "Qty bought",
-    ...(showCost ? ["Bought (cost)"] : []),
+    ...(showBills ? ["Bought (cost)"] : []),
     "Qty sent back",
-    ...(showCost ? ["Sent back (cost)", "Net bought"] : []),
+    ...(showBills ? ["Sent back (cost)", "Net bought"] : []),
     "Qty sold in the period",
   ]
   const buysCells = (row: Omit<CategoryBuyRow, "id" | "name">) => [
     row.qtyBought,
-    ...(showCost ? [row.bought] : []),
+    ...(showBills ? [row.bought] : []),
     row.qtySentBack,
-    ...(showCost ? [row.sentBack, row.netBought] : []),
+    ...(showBills ? [row.sentBack, row.netBought] : []),
     row.qtySold,
   ]
 
@@ -211,6 +219,7 @@ export function CategoryReportView({
         ) : null}
       </TableShell>
 
+      {showBuys ? (
       <TableShell
         caption={
           <>
@@ -237,9 +246,9 @@ export function CategoryReportView({
         columns={[
           { label: "Category" },
           { label: "Qty bought", align: "right" },
-          ...(showCost ? [{ label: "Bought (cost)", align: "right" as const }] : []),
+          ...(showBills ? [{ label: "Bought (cost)", align: "right" as const }] : []),
           { label: "Qty sent back", align: "right" },
-          ...(showCost
+          ...(showBills
             ? [
                 { label: "Sent back (cost)", align: "right" as const },
                 { label: "Net bought", align: "right" as const },
@@ -265,9 +274,9 @@ export function CategoryReportView({
           <tr key={row.id} {...rowProps("buys", row.id, `See every bill line in ${row.name}`)} className={rowClass}>
             <NameCell name={row.name} />
             <td className="text-right num">{row.qtyBought}</td>
-            {showCost ? <td className="text-right num">{formatCurrency(row.bought)}</td> : null}
+            {showBills ? <td className="text-right num">{formatCurrency(row.bought)}</td> : null}
             <td className="text-right num">{row.qtySentBack || "—"}</td>
-            {showCost ? (
+            {showBills ? (
               <>
                 <td className="text-right num text-warning">{row.sentBack ? formatCurrency(row.sentBack) : "—"}</td>
                 <td className="text-right num font-semibold">{formatCurrency(row.netBought)}</td>
@@ -280,9 +289,9 @@ export function CategoryReportView({
           <tr {...rowProps("buys", "ALL", "See every bill line in every category")} className={totalClass}>
             <NameCell name="All categories" />
             <td className="text-right num">{buysTotal.qtyBought}</td>
-            {showCost ? <td className="text-right num">{formatCurrency(buysTotal.bought)}</td> : null}
+            {showBills ? <td className="text-right num">{formatCurrency(buysTotal.bought)}</td> : null}
             <td className="text-right num">{buysTotal.qtySentBack}</td>
-            {showCost ? (
+            {showBills ? (
               <>
                 <td className="text-right num text-warning">{formatCurrency(buysTotal.sentBack)}</td>
                 <td className="text-right num">{formatCurrency(buysTotal.netBought)}</td>
@@ -292,9 +301,10 @@ export function CategoryReportView({
           </tr>
         ) : null}
         {report.buys.length === 0 ? (
-          <TableEmpty colSpan={showCost ? 7 : 4}>No supplier bill in this time.</TableEmpty>
+          <TableEmpty colSpan={showBills ? 7 : 4}>No supplier bill in this time.</TableEmpty>
         ) : null}
       </TableShell>
+      ) : null}
 
       <CategorySalesDetail
         open={open?.kind === "sales" ? open.id : null}
@@ -312,7 +322,7 @@ export function CategoryReportView({
         onClose={() => setOpen(null)}
         report={report}
         total={buysTotal}
-        showCost={showCost}
+        showCost={showBills}
         scope={scope}
         periodLabel={periodLabel}
         fileScope={fileScope}

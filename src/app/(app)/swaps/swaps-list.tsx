@@ -9,11 +9,12 @@ import { ActionForm } from "@/components/action-form"
 import { DifferenceSettle } from "@/components/difference-settle"
 import { StatusBadge } from "@/components/shared"
 import { DataTable, type DataColumn } from "@/components/data-table"
+import { DayRangeFilter } from "@/components/day-range-filter"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { WorkflowSteps } from "@/components/workflow-steps"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
-import { formatShopWhen } from "@/lib/lagos-day"
+import { formatShopWhen, matchesDayRange } from "@/lib/lagos-day"
 import { useUrlFilter } from "@/lib/use-url-filter"
 import { formatCurrency } from "@/lib/utils"
 import { shopConditionLabel } from "@/lib/conditions"
@@ -79,18 +80,25 @@ export function SwapsList({
 }) {
   const [status, setStatus] = useUrlFilter(initialStatus, SWAP_FILTERS)
 
+  const [range, setRange] = useState({ from: "", to: "" })
+  // The period picks swaps by when they were finished (or started); the stage
+  // counts then count inside it.
+  const inRange = useMemo(
+    () => swaps.filter((swap) => matchesDayRange(swap.completedAt ?? swap.approvedAt ?? swap.createdAt, range.from, range.to)),
+    [swaps, range]
+  )
   const filtered = useMemo(
-    () => swaps.filter((swap) => (status === "all" ? true : swap.status === status)),
-    [swaps, status]
+    () => inRange.filter((swap) => (status === "all" ? true : swap.status === status)),
+    [inRange, status]
   )
 
   const counts = useMemo(() => {
-    const byStatus: Record<string, number> = { all: swaps.length }
-    for (const swap of swaps) {
+    const byStatus: Record<string, number> = { all: inRange.length }
+    for (const swap of inRange) {
       byStatus[swap.status] = (byStatus[swap.status] ?? 0) + 1
     }
     return byStatus
-  }, [swaps])
+  }, [inRange])
 
   const [open, setOpen] = useState<SwapRow | null>(null)
   const whenOf = (swap: SwapRow) => swap.completedAt ?? swap.approvedAt ?? swap.createdAt
@@ -188,7 +196,8 @@ export function SwapsList({
         columns={columns}
         rowKey={(swap) => swap.id}
         noun="swaps"
-        filterKey={status}
+        filterKey={`${status}|${range.from}|${range.to}`}
+        filters={<DayRangeFilter label="When it was done" from={range.from} to={range.to} onChange={setRange} />}
         onRowClick={setOpen}
         searchText={(swap) =>
           [

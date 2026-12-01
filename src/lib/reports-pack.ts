@@ -71,6 +71,11 @@ export type ReportsPack = {
   creditors: Array<{ id: string; invoice: string; supplier: string; shop: string; owed: number }>
   supplierCredits: Array<{ id: string; invoice: string; supplier: string; shop: string; owed: number }>
   lowStock: Array<{ id: string; product: string; shop: string; quantity: number; min: number }>
+  /**
+   * Sections this person's report leaves out (see reportReach): left off the
+   * paper too, rather than printed as empty. Missing means every section.
+   */
+  shows?: { stock: boolean; expenses: boolean; customers: boolean; suppliers: boolean; purchases: boolean; swaps: boolean }
   /** Returns outward in the period, grouped by supplier. */
   supplierReturns?: Array<{
     supplier: string
@@ -81,16 +86,24 @@ export type ReportsPack = {
 }
 
 export function reportsKpis(data: ReportsPack) {
+  const shows = reportShows(data)
   return [
-    { label: "Total sales", value: data.totals.revenue, money: true },
-    { label: "Sales returns", value: data.totals.salesReturns, money: true },
-    { label: "Net sales", value: data.totals.revenue - data.totals.salesReturns, money: true },
-    { label: "Total payments received", value: data.totals.collected, money: true },
-    { label: "Approved expenses", value: data.totals.expenses, money: true },
-    { label: data.stockBasis === "cost" ? "Stock at cost" : "Stock at sell price", value: data.totals.stock, money: true },
-    { label: "Customers still owe, in total", value: data.totals.owing, money: true },
-    { label: "Swap Deal value", value: data.totals.swaps, money: true },
+    { label: "Total sales", value: data.totals.revenue, money: true, on: true },
+    { label: "Sales returns", value: data.totals.salesReturns, money: true, on: true },
+    { label: "Net sales", value: data.totals.revenue - data.totals.salesReturns, money: true, on: true },
+    { label: "Total payments received", value: data.totals.collected, money: true, on: true },
+    { label: "Approved expenses", value: data.totals.expenses, money: true, on: shows.expenses },
+    { label: data.stockBasis === "cost" ? "Stock at cost" : "Stock at sell price", value: data.totals.stock, money: true, on: shows.stock },
+    { label: "Customers still owe, in total", value: data.totals.owing, money: true, on: shows.customers },
+    { label: "Swap Deal value", value: data.totals.swaps, money: true, on: shows.swaps },
   ]
+    .filter((row) => row.on)
+    .map((row) => ({ label: row.label, value: row.value, money: row.money }))
+}
+
+/** The sections on this report's paper. See ReportsPack.shows. */
+export function reportShows(data: ReportsPack) {
+  return data.shows ?? { stock: true, expenses: true, customers: true, suppliers: true, purchases: true, swaps: true }
 }
 
 /**

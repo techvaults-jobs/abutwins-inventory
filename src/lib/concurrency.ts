@@ -1,5 +1,6 @@
 import type { IMEIStatus, Prisma, StockMoveKind } from "@prisma/client"
 import { watDayKey } from "@/lib/lagos-day"
+import { applyBatchMove, type BatchSplit } from "@/lib/batches"
 
 export type Tx = Prisma.TransactionClient
 
@@ -111,6 +112,8 @@ export type StockMove = {
   /** Invoice, transfer, or bill number. What staff would quote if asked. */
   reference?: string | null
   userId?: string | null
+  /** For an item that tracks expiry, the batches a move onto the shelf brings. */
+  batches?: BatchSplit[]
 }
 
 /**
@@ -134,6 +137,16 @@ export async function recordMovement(
       userId: input.move.userId ?? null,
       businessDate: watDayKey(),
     },
+  })
+  // Same transaction, so an expiry item's batches move with its shelf.
+  await applyBatchMove(tx, {
+    productId: input.productId,
+    branchId: input.branchId,
+    quantity: input.quantity,
+    kind: input.move.kind,
+    reference: input.move.reference,
+    userId: input.move.userId,
+    batches: input.move.batches,
   })
 }
 

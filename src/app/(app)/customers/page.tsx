@@ -6,9 +6,17 @@ import { Button } from "@/components/ui/button"
 import { money } from "@/lib/utils"
 import { CustomersClientView } from "./customers-client-view"
 import { CachePageData } from "@/components/cache-page-data"
+import { linkPeriod } from "@/lib/lagos-day"
 
-export default async function CustomersPage() {
-  const [rawCustomers, branches] = await Promise.all([getCustomers(), getBranches()])
+export default async function CustomersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string; from?: string; date?: string }>
+}) {
+  // A period shows what customers bought and paid in it, and what each one
+  // owed when it ended. All time is everything ever and today's balance.
+  const period = linkPeriod(await searchParams)
+  const [rawCustomers, branches] = await Promise.all([getCustomers(undefined, period.window), getBranches()])
 
   const customers = rawCustomers.map((c) => ({
     id: c.id,
@@ -21,6 +29,7 @@ export default async function CustomersPage() {
     branch: { id: c.branch.id, name: c.branch.name, code: c.branch.code },
     purchased: c.purchased,
     paid: c.paid,
+    salesInPeriod: c.salesInPeriod,
     _count: c._count,
   }))
 
@@ -28,10 +37,10 @@ export default async function CustomersPage() {
 
   return (
     <div className="space-y-6">
-      <CachePageData pageKey="customers" title="Customers & money owed" data={customers} />
+      <CachePageData pageKey={period.window ? `customers-${period.from}-${period.date}` : "customers"} title="Customers & money owed" data={customers} />
       <PageHeader
         title="Customers & money owed"
-        description="Who bought, what they paid, and what they still owe."
+        description={period.window ? `Bought and paid ${period.label}, and what each customer owed when it ended.` : "Who bought, what they paid, and what they still owe."}
         actions={
           <Button asChild>
             <Link href="/customers/new">
@@ -41,7 +50,11 @@ export default async function CustomersPage() {
         }
       />
 
-      <CustomersClientView customers={customers} branches={branchList} />
+      <CustomersClientView
+        customers={customers}
+        branches={branchList}
+        period={{ range: period.range, from: period.from, date: period.date, label: period.label, all: !period.window }}
+      />
     </div>
   )
 }

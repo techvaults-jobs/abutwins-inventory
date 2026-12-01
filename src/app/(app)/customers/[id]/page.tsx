@@ -15,18 +15,40 @@ import { cn } from "@/lib/utils"
 import { canApprove, canHardDelete, isShopOwner } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
 import { OpeningBalanceCard } from "./opening-balance-card"
+import { PeriodPicker } from "@/components/period-picker"
+import { linkPeriod } from "@/lib/lagos-day"
 
-export default async function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ range?: string; from?: string; date?: string }>
+}) {
   const { id } = await params
-  const [customer, opening] = await Promise.all([getCustomer(id), getCustomerOpening(id)])
-  if (!customer || !opening) notFound()
+  const period = linkPeriod(await searchParams)
+  const [found, opening] = await Promise.all([getCustomer(id), getCustomerOpening(id)])
+  if (!found || !opening) notFound()
+  // A statement for a period: every line and invoice dated in it (not only the
+  // latest few), with the balance brought forward and carried at the end.
+  const window = period.window
+  const [periodEntries, periodSales, broughtForward] = window
+    ? await Promise.all([
+        prisma.ledgerEntry.findMany({ where: { customerId: id, createdAt: { gte: window.start, lt: window.end } }, orderBy: { createdAt: "desc" } }),
+        prisma.sale.findMany({ where: { customerId: id, saleDate: { gte: window.start, lt: window.end } }, orderBy: { saleDate: "desc" } }),
+        prisma.ledgerEntry.findFirst({ where: { customerId: id, createdAt: { lt: window.start } }, orderBy: { createdAt: "desc" }, select: { balance: true } }),
+      ])
+    : [null, null, null]
+  const customer = window ? { ...found, ledgerEntries: periodEntries!, sales: periodSales! } : found
+  const openingOfPeriod = money(broughtForward?.balance)
+  const closingOfPeriod = window ? (periodEntries!.length ? money(periodEntries![0].balance) : openingOfPeriod) : money(found.currentBalance)
   const me = await requireUser()
   const mayChangeLimit = isShopOwner(me.role) || (await canApprove(me.role))
   // Only someone added by mistake, with nothing on record, can be removed.
   const removable =
     canHardDelete(me.role) &&
     Math.abs(money(customer.currentBalance)) < 0.005 &&
-    [customer.sales, customer.ledgerEntries, customer.returns, customer.swaps, customer.imeiRecords].every((rows) => rows.length === 0)
+    [found.sales, found.ledgerEntries, found.returns, found.swaps, found.imeiRecords].every((rows) => rows.length === 0)
   const banks = await prisma.bankAccount.findMany({
     where: { isActive: true, branchId: customer.branchId },
     orderBy: [{ bankName: "asc" }, { accountNumber: "asc" }],
@@ -126,9 +148,28 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
           </ActionForm>
         </div>
       </div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between print:hidden">
+        <PeriodPicker range={period.range} from={period.from} date={period.date} allowAll />
+        <p className="text-xs text-muted-foreground">
+          {window ? `Statement for ${period.label}` : "The latest 30 money lines and 20 purchases. Pick a period for a full statement."}
+        </p>
+      </div>
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="surface-card p-5">
           <h3 className="mb-4 font-semibold">Money history</h3>
+          {window ? (
+            <div className="mb-3 grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
+              <div>
+                <p className="text-xs text-muted-foreground">Brought forward</p>
+                <p className="font-semibold tabular-nums">{formatSignedBalance(openingOfPeriod)}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs text-muted-foreground">At the end of the period</p>
+                <p className="font-semibold tabular-nums">{formatSignedBalance(closingOfPeriod)}</p>
+              </div>
+            </div>
+          ) : null}
+          {customer.ledgerEntries.length === 0 ? <p className="text-sm text-muted-foreground">No money lines {window ? "in this period" : "yet"}.</p> : null}
           <div className="space-y-3 text-sm">
             {customer.ledgerEntries.map((entry) => {
               const label = lineLabel(entry)
@@ -151,6 +192,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
         </div>
         <div className="surface-card p-5">
           <h3 className="mb-4 font-semibold">Purchases</h3>
+          {customer.sales.length === 0 ? <p className="text-sm text-muted-foreground">No purchases {window ? "in this period" : "yet"}.</p> : null}
           <div className="space-y-3 text-sm">
             {customer.sales.map((sale) => {
               const back = returned.get(sale.id) ?? 0

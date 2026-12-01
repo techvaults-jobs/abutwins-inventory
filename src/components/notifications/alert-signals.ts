@@ -6,6 +6,8 @@
  * background. Both are gentle and both fail quietly.
  */
 
+import { edition } from "@/lib/edition"
+
 let audio: AudioContext | null = null
 
 /**
@@ -77,8 +79,8 @@ export async function showDeviceNotification(input: { title: string; body: strin
   const options: NotificationOptions & { renotify?: boolean } = {
     body: input.body,
     tag: input.tag,
-    icon: "/icons/icon-192.png",
-    badge: "/icons/icon-192.png",
+    icon: `${edition.iconDir}/icon-192.png`,
+    badge: `${edition.iconDir}/icon-192.png`,
     data: { url: input.url },
     requireInteraction: Boolean(input.urgent),
     renotify: true,

@@ -12,6 +12,7 @@ const VIEW_HREFS = [
   "/customers",
   "/suppliers",
   "/transfers",
+  "/dealers",
   "/neighbor-fills",
   "/returns",
   "/swaps",

@@ -24,7 +24,16 @@ type IncomingItem = {
     name: string
     brand?: { name: string }
     costPrice?: number
+    tracksExpiry?: boolean
+    packs?: Array<{ name: string; units: number }>
   }
+}
+
+type BatchRow = { batchNo: string; expiresOn: string; quantity: number }
+
+/** Lines whose packs carry a batch and an expiry date to type in on arrival. */
+function asksBatches(item: IncomingItem) {
+  return item.identity === "NONE" && Boolean(item.product.tracksExpiry)
 }
 
 type IncomingLot = {
@@ -75,6 +84,32 @@ export function PreviewIncomingModal({ lot }: { lot: IncomingLot }) {
     }
     return map
   })
+
+  const [batches, setBatches] = useState<Record<string, BatchRow[]>>(() =>
+    Object.fromEntries(
+      lot.items
+        .filter(asksBatches)
+        .map((item) => [
+          item.id,
+          [{ batchNo: "", expiresOn: "", quantity: item.expectedQuantity && item.expectedQuantity > 0 ? item.expectedQuantity : item.quantity }],
+        ])
+    )
+  )
+
+  function setBatchRow(itemId: string, index: number, patch: Partial<BatchRow>) {
+    setBatches((prev) => ({
+      ...prev,
+      [itemId]: (prev[itemId] ?? []).map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    }))
+  }
+
+  function addBatchRow(itemId: string) {
+    setBatches((prev) => ({ ...prev, [itemId]: [...(prev[itemId] ?? []), { batchNo: "", expiresOn: "", quantity: 0 }] }))
+  }
+
+  function removeBatchRow(itemId: string, index: number) {
+    setBatches((prev) => ({ ...prev, [itemId]: (prev[itemId] ?? []).filter((_, i) => i !== index) }))
+  }
 
   function handleQtyChange(itemId: string, newQty: number) {
     const safeQty = Math.max(0, Math.floor(newQty))
@@ -148,6 +183,14 @@ export function PreviewIncomingModal({ lot }: { lot: IncomingLot }) {
         toast.error(`Enter a valid unit cost for ${item.product.name}.`)
         return
       }
+      if (asksBatches(item)) {
+        const qty = adjustments[item.id]?.qty ?? 0
+        const total = (batches[item.id] ?? []).reduce((sum, row) => sum + (Number(row.quantity) || 0), 0)
+        if (qty > 0 && total !== qty) {
+          toast.error(`${item.product.name}: the batches add up to ${total}, but ${qty} came. List every batch in the carton.`)
+          return
+        }
+      }
     }
 
     setBusy(true)
@@ -159,6 +202,7 @@ export function PreviewIncomingModal({ lot }: { lot: IncomingLot }) {
         receivedQuantity: adj ? adj.qty : expected,
         confirmedIdentities: adj ? adj.identities : [],
         unitCost: adj ? Number(adj.unitCost) : suggestedFor(item),
+        ...(asksBatches(item) ? { batches: batches[item.id] ?? [] } : {}),
       }
     })
 
@@ -306,6 +350,31 @@ export function PreviewIncomingModal({ lot }: { lot: IncomingLot }) {
                           className="mt-1 h-9 font-semibold num"
                           disabled={busy || item.identity !== "NONE"}
                         />
+                        {item.identity === "NONE" && item.product.packs?.length ? (
+                          <span className="mt-1.5 flex flex-wrap gap-1.5">
+                            {item.product.packs.map((pack) => (
+                              <button
+                                key={pack.name}
+                                type="button"
+                                onClick={() => handleQtyChange(item.id, adj.qty + pack.units)}
+                                disabled={busy}
+                                className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                              >
+                                + {pack.name} ({pack.units})
+                              </button>
+                            ))}
+                            {adj.qty > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => handleQtyChange(item.id, 0)}
+                                disabled={busy}
+                                className="rounded-full px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                              >
+                                Start from 0
+                              </button>
+                            ) : null}
+                          </span>
+                        ) : null}
                       </label>
                       <label className="block text-xs text-muted-foreground">
                         Unit cost on this carton (₦)
@@ -325,6 +394,17 @@ export function PreviewIncomingModal({ lot }: { lot: IncomingLot }) {
                         </span>
                       </label>
                     </div>
+
+                    {asksBatches(item) ? (
+                      <BatchRows
+                        rows={batches[item.id] ?? []}
+                        received={adj.qty}
+                        busy={busy}
+                        onChange={(index, patch) => setBatchRow(item.id, index, patch)}
+                        onAdd={() => addBatchRow(item.id)}
+                        onRemove={(index) => removeBatchRow(item.id, index)}
+                      />
+                    ) : null}
 
                     {item.identity !== "NONE" && originalIds.length > 0 ? (
                       <div className="space-y-2 rounded-md bg-muted/50 p-3">
@@ -399,5 +479,85 @@ export function PreviewIncomingModal({ lot }: { lot: IncomingLot }) {
         </div>
       )}
     </>
+  )
+}
+
+/** Batch number, expiry and count for each batch in one carton line. */
+function BatchRows({
+  rows,
+  received,
+  busy,
+  onChange,
+  onAdd,
+  onRemove,
+}: {
+  rows: BatchRow[]
+  received: number
+  busy: boolean
+  onChange: (index: number, patch: Partial<BatchRow>) => void
+  onAdd: () => void
+  onRemove: (index: number) => void
+}) {
+  const total = rows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0)
+  const off = received > 0 && total !== received
+  return (
+    <div className="space-y-2 rounded-md bg-muted/50 p-3">
+      <p className="eyebrow">Batch and expiry on the packs</p>
+      {rows.map((row, index) => (
+        <div key={index} className="grid grid-cols-[1fr_1fr_5rem_auto] items-end gap-2">
+          <label className="block text-xs text-muted-foreground">
+            Batch number
+            <Input
+              value={row.batchNo}
+              onChange={(event) => onChange(index, { batchNo: event.target.value })}
+              placeholder="B24-1187"
+              maxLength={40}
+              className="mt-1 h-9 font-mono uppercase"
+              disabled={busy}
+            />
+          </label>
+          <label className="block text-xs text-muted-foreground">
+            Expires
+            <Input
+              type="date"
+              value={row.expiresOn}
+              onChange={(event) => onChange(index, { expiresOn: event.target.value })}
+              className="mt-1 h-9"
+              disabled={busy}
+            />
+          </label>
+          <label className="block text-xs text-muted-foreground">
+            How many
+            <Input
+              type="number"
+              min={0}
+              value={row.quantity}
+              onChange={(event) => onChange(index, { quantity: Math.max(0, Math.floor(Number(event.target.value) || 0)) })}
+              className="mt-1 h-9 num"
+              disabled={busy}
+            />
+          </label>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => onRemove(index)}
+            disabled={busy || rows.length === 1}
+            aria-label={`Remove batch line ${index + 1}`}
+            className="h-9 px-2"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <Button type="button" variant="outline" size="sm" onClick={onAdd} disabled={busy}>
+          Add another batch
+        </Button>
+        <span className={off ? "font-medium text-warning" : "text-muted-foreground"}>
+          {total} of {received} in batches{off ? ". Every pack needs its batch." : ""}
+        </span>
+      </div>
+    </div>
   )
 }

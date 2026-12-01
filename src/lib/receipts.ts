@@ -15,17 +15,31 @@ import { money } from "@/lib/utils"
  * Sales saved before payment rows existed carry their money on the sale
  * itself, so those count on the day of the sale, as they always did.
  */
-export async function receiptsInWindow(args: { branchId?: string | null; start: Date; end: Date }) {
+export async function receiptsInWindow(args: {
+  branchId?: string | null
+  start: Date
+  end: Date
+  /**
+   * Only the money this person took: payments they received, or, on older
+   * payments with no receiver, on sales they posted. Money with no sale
+   * behind it carries no name, so it is left out.
+   */
+  userId?: string
+}) {
   const shop = args.branchId ? { branchId: args.branchId } : {}
+  const takenBy = args.userId
+    ? { OR: [{ receivedByUserId: args.userId }, { receivedByUserId: null, sale: { userId: args.userId } }] }
+    : {}
   const [payments, legacy, offInvoice] = await Promise.all([
     prisma.payment.findMany({
-      where: { paidAt: { gte: args.start, lt: args.end }, sale: { status: "COMPLETED", ...shop } },
+      where: { paidAt: { gte: args.start, lt: args.end }, sale: { status: "COMPLETED", ...shop }, ...takenBy },
       select: { amount: true, method: true, sale: { select: { saleDate: true } } },
     }),
     prisma.sale.findMany({
       where: {
         status: "COMPLETED",
         ...shop,
+        ...(args.userId ? { userId: args.userId } : {}),
         saleDate: { gte: args.start, lt: args.end },
         paidAmount: { gt: 0 },
         payments: { none: {} },
@@ -33,10 +47,12 @@ export async function receiptsInWindow(args: { branchId?: string | null; start: 
       select: { paidAmount: true, creditNoteUsed: true, paymentMethod: true },
     }),
     // Customer money with no sale payment behind it (see offInvoiceMoneyInWhere).
-    prisma.financeEntry.findMany({
-      where: { ...shop, account: { in: ["CASH", "BANK"] }, createdAt: { gte: args.start, lt: args.end }, ...offInvoiceMoneyInWhere },
-      select: { amount: true, account: true, description: true },
-    }),
+    args.userId
+      ? Promise.resolve([] as Array<{ amount: unknown; account: string; description: string | null }>)
+      : prisma.financeEntry.findMany({
+          where: { ...shop, account: { in: ["CASH", "BANK"] }, createdAt: { gte: args.start, lt: args.end }, ...offInvoiceMoneyInWhere },
+          select: { amount: true, account: true, description: true },
+        }),
   ])
 
   let onPeriodSales = 0

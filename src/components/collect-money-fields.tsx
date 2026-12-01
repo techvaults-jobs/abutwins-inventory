@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
+import { formatCurrency } from "@/lib/utils"
 
 export type ShopBankOption = {
   id: string
@@ -20,12 +21,19 @@ export function CollectMoneyFields({
   defaultAmount,
   amountName = "amount",
   allowSplit = false,
+  allowDiscount = false,
 }: {
   banks: ShopBankOption[]
   defaultAmount?: number
   amountName?: string
   /** When true, show Cash and Bank boxes so one collection can use both. */
   allowSplit?: boolean
+  /**
+   * Show a discount box: money taken off what is still owed, agreed after the
+   * sale (the customer met the CEO and settled for less). Needs defaultAmount,
+   * the amount still owed.
+   */
+  allowDiscount?: boolean
 }) {
   const [method, setMethod] = useState<"CASH" | "TRANSFER">(banks.length ? "TRANSFER" : "CASH")
   const [bankAccountId, setBankAccountId] = useState(banks[0]?.id ?? "")
@@ -34,13 +42,70 @@ export function CollectMoneyFields({
     allowSplit && defaultAmount != null && banks.length ? String(defaultAmount) : ""
   )
   const [paymentRef, setPaymentRef] = useState("")
+  const [discount, setDiscount] = useState("")
 
   // Whole naira only. A box that took kobo let ₦100,000.03 through on a
   // ₦100,000 payment, and the stray kobo then showed on the till and the books.
   if (allowSplit) {
     const bankTyped = Math.max(0, Number(bankAmount) || 0)
+    const owed = defaultAmount ?? 0
+    const discountTyped = Math.max(0, Number(discount) || 0)
+    const afterDiscount = Math.max(0, owed - discountTyped)
+    const changeDiscount = (next: string) => {
+      // The bank box started at what was owed. While it still shows that
+      // figure (or the last one worked out here), it follows the discount, so
+      // the amount to take is right without retyping it.
+      const before = Math.max(0, owed - (Math.max(0, Number(discount) || 0)))
+      if (banks.length && (bankAmount === String(before) || bankAmount === String(owed))) {
+        setBankAmount(String(Math.max(0, owed - (Math.max(0, Number(next) || 0)))))
+      }
+      setDiscount(next)
+    }
     return (
       <>
+        {allowDiscount ? (
+          <div className="grid gap-3 rounded-lg border border-border bg-muted/40 p-3 md:col-span-full md:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted-foreground">Discount agreed (₦)</span>
+              <Input
+                name="discountAmount"
+                type="number"
+                min={0}
+                max={owed || undefined}
+                step="1"
+                placeholder="0"
+                value={discount}
+                onChange={(event) => changeDiscount(event.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted-foreground">
+                Who agreed it, and why
+                {discountTyped > 0 ? (
+                  <span className="ml-1.5 rounded-full bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger">Required</span>
+                ) : null}
+              </span>
+              <Input
+                name="discountReason"
+                placeholder="Example: Abu agreed by phone, customer paying the rest today"
+                required={discountTyped > 0}
+                minLength={discountTyped > 0 ? 4 : undefined}
+              />
+            </label>
+            <p className="text-xs text-muted-foreground md:col-span-2">
+              Only when the customer was allowed to pay less than the invoice. It comes off the invoice and the
+              customer&apos;s balance, not off the money. The CEO, the main admin and the books are told of every discount.
+              {discountTyped > 0 ? (
+                <>
+                  {" "}
+                  Still owed after the discount:{" "}
+                  <span className="font-semibold text-foreground">{formatCurrency(afterDiscount)}</span>
+                  {discountTyped > owed ? " (more than is owed: make it smaller)" : ""}.
+                </>
+              ) : null}
+            </p>
+          </div>
+        ) : null}
         <label className="block text-sm md:col-span-full">
           <span className="mb-1 block text-muted-foreground">Cash received now</span>
           <Input

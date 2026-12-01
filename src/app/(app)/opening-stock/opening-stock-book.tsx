@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useRef, useState } from "react"
+import { edition } from "@/lib/edition"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -317,7 +318,7 @@ export function OpeningStockBook({ branchId, book }: { branchId: string; book: O
                 <Input
                   value={removeReason}
                   onChange={(event) => setRemoveReason(event.target.value)}
-                  placeholder="Why, e.g. these belong to Iwo Road"
+                  placeholder={edition.id === "stockvaults" ? "Why, e.g. these belong to another shop" : "Why, e.g. these belong to Iwo Road"}
                   className="h-9 max-w-sm"
                 />
                 <Button type="button" variant="destructive" size="sm" onClick={removeTicked} disabled={removing}>
@@ -1084,7 +1085,7 @@ function RemoveCard({
         If any of it was already sold, moved, sent back or repaired, nothing is removed and you will see which ones.
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <Input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why, e.g. loaded onto Bodija instead of Iwo Road" />
+        <Input value={reason} onChange={(event) => setReason(event.target.value)} placeholder={edition.id === "stockvaults" ? "Why, e.g. loaded onto the wrong shop" : "Why, e.g. loaded onto Bodija instead of Iwo Road"} />
         <Input
           value={typed}
           onChange={(event) => setTyped(event.target.value)}

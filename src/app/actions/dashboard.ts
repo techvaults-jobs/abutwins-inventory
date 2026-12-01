@@ -17,6 +17,7 @@ import { stockedPairs } from "@/lib/stocked-pairs"
 import { shopPeriodWindow, shopPreviousWindow, watBounds, watDayKey } from "@/lib/lagos-day"
 import { receiptsInWindow } from "@/lib/receipts"
 import { customersOwing } from "@/lib/owed"
+import { stillOut } from "@/lib/consignment"
 
 export async function getDashboardData() {
   const user = await requireUser()
@@ -36,7 +37,13 @@ export async function getDashboardData() {
   const thisMonth = shopPeriodWindow(watDayKey(), "month")
   const lastMonth = shopPreviousWindow(thisMonth.from, "month")
   const inThisMonth = { gte: thisMonth.start, lt: thisMonth.end }
-  const inLastMonth = { gte: lastMonth.start, lt: lastMonth.end }
+  // A fair comparison: the 13 days of this month so far against the first 13
+  // days of last month, not against all of it. The whole month made every
+  // figure read as a fall until the last day.
+  const lastMonthSoFarEnd = new Date(
+    Math.min(lastMonth.end.getTime(), lastMonth.start.getTime() + (Math.min(now.getTime(), thisMonth.end.getTime()) - thisMonth.start.getTime()))
+  )
+  const inLastMonth = { gte: lastMonth.start, lt: lastMonthSoFarEnd }
 
   const [
     sales,
@@ -83,7 +90,7 @@ export async function getDashboardData() {
     }),
     // Money in by the day it arrived, the same rule as Reports and the till.
     receiptsInWindow({ branchId, start: thisMonth.start, end: thisMonth.end }),
-    receiptsInWindow({ branchId, start: lastMonth.start, end: lastMonth.end }),
+    receiptsInWindow({ branchId, start: lastMonth.start, end: lastMonthSoFarEnd }),
     // Money sent to suppliers by the day it left, less undone payments. The
     // amount paid on bills *created* this month missed payments on older bills
     // and counted later payments on this month's bills in the wrong month.
@@ -187,8 +194,10 @@ export async function getDashboardData() {
   const thisExp = money(expenses._sum.amount)
   const prevExp = money(lastExpenses._sum.amount)
   const received = paymentsIn.total
-  const sent = purchasesPaid + thisExp
-  const lastSent = (await supplierPaidInWindow({ branchId, start: lastMonth.start, end: lastMonth.end })) + prevExp
+  // Supplier payments only: the tile is "Paid to suppliers", and expenses have
+  // their own tile beside it, so adding them here counted them twice.
+  const sent = purchasesPaid
+  const lastSent = await supplierPaidInWindow({ branchId, start: lastMonth.start, end: lastMonthSoFarEnd })
 
   // One pass to index the catalogue, then every figure below is a map lookup
   // instead of a nested query result.
@@ -197,10 +206,21 @@ export async function getDashboardData() {
 
   // Stock at cost is the CEO's figure. Everyone else sees it at sell price.
   const stockAtCost = canSeeCost(user.role)
-  const stockValue = stock.reduce((sum, row) => {
+  const shelfValue = stock.reduce((sum, row) => {
     const product = productById.get(row.productId)
     return sum + row.quantity * money(stockAtCost ? product?.costPrice : product?.sellingPrice)
   }, 0)
+  // Goods given to another dealer are off our shelf but still ours, so they
+  // stay in what our stock is worth until the dealer is billed.
+  const dealerLines = await prisma.consignmentLine.findMany({
+    where: { consignment: { status: "OPEN", ...(branchId ? { branchId } : {}) } },
+    select: { quantity: true, returnedQty: true, billedQty: true, costPrice: true, product: { select: { sellingPrice: true } } },
+  })
+  const withDealers = dealerLines.reduce(
+    (sum, line) => sum + stillOut(line) * money(stockAtCost ? line.costPrice : line.product.sellingPrice),
+    0
+  )
+  const stockValue = shelfValue + withDealers
 
   // The last six Lagos months, oldest first, each a whole month.
   const months: Array<{ key: string; label: string; start: Date; end: Date }> = []
@@ -427,6 +447,7 @@ export async function getDashboardData() {
       paymentSentTrend: trend(sent, lastSent),
       paymentReceivedTrend: trend(received, lastPaymentsIn.total),
       stockValue,
+      withDealers,
       stockAtCost,
       // Same rule as Reports and Check the books (customersOwing).
       outstanding: owing.reduce((sum, row) => sum + row.owed, 0),

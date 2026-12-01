@@ -72,6 +72,7 @@ export const LIVE_UNIT_STATUSES = [
   "FAULTY",
   "RETURNED",
   "REPAIRED",
+  "WITH_DEALER",
 ] as const
 
 export const TRACKING_OPTIONS = [

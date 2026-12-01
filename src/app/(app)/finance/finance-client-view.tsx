@@ -28,7 +28,8 @@ import {
 import { TablePager, usePagedRows } from "@/components/table-pager"
 import { OpeningMoneyPanel } from "./opening-money-panel"
 import { getFinanceLedger, type NamedBankRow, type OpeningCashShop } from "@/app/actions/finance"
-import { watDayKey } from "@/lib/lagos-day"
+import { matchesDayRange, orderedDayRange, watDayKey } from "@/lib/lagos-day"
+import { DayRangeFilter } from "@/components/day-range-filter"
 
 type LedgerEntry = {
   id: string
@@ -111,19 +112,40 @@ export function FinanceClientView({ data }: { data: FinanceData }) {
   }
 
   const loaded = ledger ? lines[ledger] : undefined
-  const account =
-    ledger === "CASH"
-      ? { balance: data.cashAccount.balance, entries: lines.CASH ?? [] }
-      : ledger === "BANK"
-        ? { balance: data.bankAccount.balance, entries: lines.BANK ?? [] }
-        : null
+  const account = useMemo(
+    () =>
+      ledger === "CASH"
+        ? { balance: data.cashAccount.balance, entries: lines.CASH ?? [] }
+        : ledger === "BANK"
+          ? { balance: data.bankAccount.balance, entries: lines.BANK ?? [] }
+          : null,
+    [ledger, lines.CASH, lines.BANK, data.cashAccount.balance, data.bankAccount.balance]
+  )
   const cashDays = useMemo(() => groupByDay(lines.CASH ?? []), [lines.CASH])
   const bankDays = useMemo(() => groupByDay(lines.BANK ?? []), [lines.BANK])
-  const days = ledger === "CASH" ? cashDays : ledger === "BANK" ? bankDays : []
+  // The days picked in the ledger: the moves in them, and the balance at the
+  // end of the last one (today's balance, less every move after it).
+  const [ledgerRange, setLedgerRange] = useState({ from: "", to: "" })
+  const shownEntries = useMemo(
+    () => (account?.entries ?? []).filter((entry) => matchesDayRange(entry.date, ledgerRange.from, ledgerRange.to)),
+    [account?.entries, ledgerRange]
+  )
+  const rangeEnd = orderedDayRange(ledgerRange.from, ledgerRange.to).to
+  const balanceAtEnd = useMemo(() => {
+    if (!account) return 0
+    if (!rangeEnd) return account.balance
+    const after = account.entries
+      .filter((entry) => watDayKey(new Date(entry.date)) > rangeEnd)
+      .reduce((sum, entry) => sum + (entry.type === "IN" ? entry.amount : -entry.amount), 0)
+    return account.balance - after
+  }, [account, rangeEnd])
+  const shownIn = shownEntries.filter((entry) => entry.type === "IN").reduce((sum, entry) => sum + entry.amount, 0)
+  const shownOut = shownEntries.filter((entry) => entry.type === "OUT").reduce((sum, entry) => sum + entry.amount, 0)
+  const days = useMemo(() => groupByDay(shownEntries), [shownEntries])
   const debtorsPager = usePagedRows(data.debtors, "debtors")
   const creditorsPager = usePagedRows(data.creditors, "creditors")
   const creditsPager = usePagedRows(data.supplierCredits, "supplier-credits")
-  const daysPager = usePagedRows(days, ledger ?? "none")
+  const daysPager = usePagedRows(days, `${ledger ?? "none"}|${ledgerRange.from}|${ledgerRange.to}`)
 
   return (
     <div className="space-y-5">
@@ -395,7 +417,7 @@ export function FinanceClientView({ data }: { data: FinanceData }) {
                 filename: `${ledger === "CASH" ? "cash" : "bank"}-ledger-${watDayKey()}`,
                 rows: () => [
                   ["Date", "Shop", "In or out", "Kind", "Note", "Amount"],
-                  ...account.entries.map((entry) => [
+                  ...shownEntries.map((entry) => [
                     watDayKey(new Date(entry.date)),
                     entry.branch,
                     entry.type === "IN" ? "In" : "Out",
@@ -404,7 +426,7 @@ export function FinanceClientView({ data }: { data: FinanceData }) {
                     entry.amount,
                   ]),
                   [],
-                  ["Balance now", "", "", "", "", account.balance],
+                  [rangeEnd ? `Balance at the end of ${rangeEnd}` : "Balance now", "", "", "", "", balanceAtEnd],
                 ],
               }
             : undefined
@@ -414,16 +436,21 @@ export function FinanceClientView({ data }: { data: FinanceData }) {
             <>
               <span>
                 {loaded
-                  ? `${account.entries.length} move${account.entries.length === 1 ? "" : "s"} across ${days.length} day${days.length === 1 ? "" : "s"}`
+                  ? `${shownEntries.length} move${shownEntries.length === 1 ? "" : "s"} across ${days.length} day${days.length === 1 ? "" : "s"} · in ${formatCurrency(shownIn)} · out ${formatCurrency(shownOut)}`
                   : linesError
                     ? "Could not load the moves. Close and open again."
                     : "Loading the moves…"}
               </span>
-              <span className="font-semibold text-foreground">Balance now {formatCurrency(account.balance)}</span>
+              <span className="font-semibold text-foreground">
+                {rangeEnd ? `Balance at the end of ${formatDate(new Date(`${rangeEnd}T12:00:00Z`))}` : "Balance now"} {formatCurrency(balanceAtEnd)}
+              </span>
             </>
           ) : null
         }
       >
+        <div className="border-b border-border px-5 py-3">
+          <DayRangeFilter label="Days" from={ledgerRange.from} to={ledgerRange.to} onChange={setLedgerRange} />
+        </div>
         <div className="divide-y divide-border">
           {daysPager.pageRows.map((day) => (
             <section key={day.key}>

@@ -5,7 +5,7 @@
 /* Branded wait screens (stock upload, sign out, page open). */
 .brand-busy-glow {
   background:
-    radial-gradient(ellipse 70% 55% at 50% 35%, rgba(124, 255, 134, 0.22), transparent 60%),
+    radial-gradient(ellipse 70% 55% at 50% 35%, rgb(var(--shell-accent) / 0.22), transparent 60%),
     radial-gradient(ellipse 50% 40% at 80% 80%, rgba(255, 255, 255, 0.08), transparent 55%);
   opacity: 0.9;
 }
@@ -79,6 +79,8 @@
  * page. Use `text-success`, `bg-success-soft`, `text-danger` and so on.
  */
 :root {
+  --font-sans: var(--font-jakarta);
+  --font-mono: ui-monospace;
   --background: 220 24% 97%;
   --foreground: 224 33% 14%;
   --card: 0 0% 100%;
@@ -122,6 +124,7 @@
   --sidebar-muted: 232 32% 20%;
   --sidebar-active: 232 62% 28%;
   --sidebar-border: 232 28% 22%;
+  --sidebar-strong: 0 0% 100%;
 
   --chart-1: 232 84% 52%;
   --chart-2: 152 58% 40%;
@@ -360,11 +363,11 @@ body {
 }
 
 .letterhead-band {
-  background: #001bce;
+  background: rgb(var(--shell));
 }
 .letterhead-rule {
   height: 4px;
-  background: #18c020;
+  background: var(--letterhead-rule, #18c020);
 }
 .letterhead-foot {
   background: #f8fafc;
@@ -554,4 +557,156 @@ html [data-sonner-toaster] [data-sonner-toast][data-type="warning"] [data-icon],
 html [data-sonner-toaster] [data-sonner-toast][data-type="error"] [data-description],
 html [data-sonner-toaster] [data-sonner-toast][data-type="warning"] [data-description] {
   color: inherit;
+}
+
+/*
+ * StockVaults: TechVaults' red #bc0004, black and white, as on the marketing
+ * site. Greys are neutral. Red marks the main action; the side bar and the
+ * wait screens are black. Status colours (paid, owing, late) keep their
+ * meaning. The --shell colours come from lib/edition on the <html> tag.
+ */
+/*
+ * StockVaults: the TechVaults "Vault Ledger" look. White cards on a pale
+ * canvas, black type, hairlines instead of shadows, and red #bc0004 kept for
+ * the one main action or the one figure that needs attention. Greys are
+ * neutral. Status colours (paid, owing, late) keep their meaning. The --shell
+ * colours come from lib/edition on the <html> tag.
+ */
+:root[data-edition="stockvaults"] {
+  --font-sans: var(--font-geist);
+  --font-mono: var(--font-geist-mono);
+  --background: 0 0% 98%;
+  --foreground: 0 0% 4%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 4%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 4%;
+  --primary: 359 100% 37%;
+  --primary-foreground: 0 0% 100%;
+  --primary-soft: 0 100% 97%;
+  --brand: 359 100% 37%;
+  --brand-foreground: 0 0% 100%;
+  --secondary: 0 0% 96%;
+  --secondary-foreground: 0 0% 9%;
+  --muted: 0 0% 95.5%;
+  --muted-foreground: 0 0% 40%;
+  --accent: 0 0% 95.5%;
+  --accent-foreground: 0 0% 4%;
+  --border: 0 0% 91.5%;
+  --input: 0 0% 86%;
+  --ring: 0 0% 4%;
+  --radius: 0.625rem;
+  --success: 150 60% 28%;
+  --success-soft: 145 45% 95%;
+  --warning: 32 90% 34%;
+  --warning-soft: 40 90% 94%;
+  --danger: 359 100% 37%;
+  --danger-soft: 0 100% 97%;
+  --info: 0 0% 25%;
+  --info-soft: 0 0% 95%;
+  --sidebar: 0 0% 98%;
+  --sidebar-foreground: 0 0% 25%;
+  --sidebar-muted: 0 0% 94%;
+  --sidebar-active: 0 0% 100%;
+  --sidebar-border: 0 0% 91.5%;
+  --sidebar-strong: 0 0% 4%;
+  --chart-1: 0 0% 4%;
+  --board-money: #0a0a0a;
+  --board-units: #8a8a8a;
+  --board-profit: #bc0004;
+  --letterhead-rule: #bc0004;
+  --lead-bg: 0 0% 4%;
+  --lead-fg: 0 0% 100%;
+}
+:root[data-edition="stockvaults"].dark {
+  --background: 0 0% 4%;
+  --foreground: 0 0% 93%;
+  --card: 0 0% 7%;
+  --card-foreground: 0 0% 93%;
+  --popover: 0 0% 9%;
+  --popover-foreground: 0 0% 93%;
+  --primary: 359 85% 52%;
+  --primary-foreground: 0 0% 100%;
+  --primary-soft: 359 40% 14%;
+  --brand: 359 85% 52%;
+  --brand-foreground: 0 0% 100%;
+  --secondary: 0 0% 13%;
+  --secondary-foreground: 0 0% 92%;
+  --muted: 0 0% 12%;
+  --muted-foreground: 0 0% 62%;
+  --accent: 0 0% 13%;
+  --accent-foreground: 0 0% 93%;
+  --border: 0 0% 15%;
+  --input: 0 0% 21%;
+  --ring: 0 0% 93%;
+  --success: 150 50% 52%;
+  --success-soft: 150 30% 13%;
+  --warning: 38 85% 58%;
+  --warning-soft: 36 40% 14%;
+  --danger: 359 85% 62%;
+  --danger-soft: 359 40% 14%;
+  --info: 0 0% 75%;
+  --info-soft: 0 0% 14%;
+  --sidebar: 0 0% 5.5%;
+  --sidebar-foreground: 0 0% 70%;
+  --sidebar-muted: 0 0% 11%;
+  --sidebar-active: 0 0% 13%;
+  --sidebar-border: 0 0% 14%;
+  --sidebar-strong: 0 0% 96%;
+  --chart-1: 0 0% 93%;
+  --board-money: #e5e5e5;
+  --board-units: #8a8a8a;
+  --board-profit: #f0444a;
+  --lead-bg: 0 0% 14%;
+  --lead-fg: 0 0% 96%;
+}
+
+/* Structure from hairlines, not shadows. */
+:root[data-edition="stockvaults"] .surface-card,
+:root[data-edition="stockvaults"].dark .surface-card {
+  box-shadow: none;
+}
+:root[data-edition="stockvaults"] .surface-card-interactive:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: hsl(var(--foreground) / 0.22);
+  background-color: hsl(var(--card));
+}
+:root[data-edition="stockvaults"] .eyebrow {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+:root[data-edition="stockvaults"] .data-table thead tr {
+  background: hsl(var(--background));
+}
+:root[data-edition="stockvaults"] .data-table th {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+}
+:root[data-edition="stockvaults"] body {
+  font-feature-settings: normal;
+}
+/* The page you are on: a white tab on the pale rail, edged by a hairline. */
+:root[data-edition="stockvaults"] .sidebar-active-item {
+  box-shadow: inset 0 0 0 1px hsl(var(--sidebar-border));
+}
+:root[data-edition="stockvaults"] .sidebar-group-label {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: hsl(var(--sidebar-foreground) / 0.6);
+}
+/* No glass: the bars are solid. */
+:root[data-edition="stockvaults"] .app-header,
+:root[data-edition="stockvaults"] .tab-bar {
+  background: hsl(var(--background));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* No glow behind the wait screen: the brand has none. */
+:root[data-edition="stockvaults"] .brand-busy-glow {
+  background: none;
 }

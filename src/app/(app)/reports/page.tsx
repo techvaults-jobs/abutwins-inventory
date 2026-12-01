@@ -13,7 +13,7 @@ import { requireUser } from "@/lib/session"
 import { money } from "@/lib/utils"
 import { receiptsInWindow } from "@/lib/receipts"
 import { plainMoney } from "@/lib/plain"
-import { canSeeCost, scopedBranchId } from "@/lib/rbac"
+import { canSeeBillValues, canSeeCost, scopedBranchId } from "@/lib/rbac"
 import { viewBranchFilter } from "@/lib/branch-scope"
 import { isLowStock, shelfKey } from "@/lib/stock-limits"
 import { stockedPairs } from "@/lib/stocked-pairs"
@@ -21,6 +21,8 @@ import { ReportsClientView } from "./reports-client-view"
 import { SupplierReturnsReport } from "./supplier-returns-report"
 import { getSupplierReturnsReport } from "@/app/actions/supplier-returns"
 import { getCategoryReport } from "@/lib/category-report"
+import { reportReach } from "@/lib/report-reach"
+import type { SupplierReturnRow } from "@/app/actions/supplier-returns"
 
 type ShopRow = ReportsPack["byShop"][number]
 
@@ -49,17 +51,25 @@ export default async function ReportsPage({
   // A chosen stretch runs from `from` to `date`. Without a first day it is that one day.
   const from = range === "custom" && params.from && isWatDayKey(params.from) ? params.from : undefined
 
-  const [data, settings, user, branches, opening, supplierReturns, firstMove] = await Promise.all([
+  const user = await requireUser()
+  // How far this person's Reports reach: their shop, their own work for the
+  // till and the workshop, and the sections whose pages they open.
+  const reach = await reportReach(user.role)
+  const [data, settings, branches, openingRead, supplierReturns, firstMove] = await Promise.all([
     getReportData(selectedBranchId, range, date, from),
     getAppSettings(),
-    requireUser(),
     getBranches(),
-    getOpeningReport(selectedBranchId),
-    getSupplierReturnsReport(selectedBranchId, range, date, from),
+    reach.stock ? getOpeningReport(selectedBranchId) : Promise.resolve(null),
+    reach.purchases
+      ? getSupplierReturnsReport(selectedBranchId, range, date, from)
+      : Promise.resolve({ rows: [] as SupplierReturnRow[], from: "", to: "" }),
     // The stock ledger's first day: Shop stock value can be read back to here.
     prisma.stockMovement.findFirst({ orderBy: { businessDate: "asc" }, select: { businessDate: true } }),
   ])
 
+  const opening = openingRead
+    ? { ...openingRead, boughtSince: reach.purchases ? openingRead.boughtSince : [] }
+    : { shops: [], lines: [], boughtSince: [] }
   const revenue = data.sales.reduce((sum, sale) => sum + money(sale.totalAmount), 0)
   // What returns already cleared on each invoice, so its balance reads true.
   const returnedOnSales = await returnedValueBySale(prisma, data.sales.map((sale) => sale.id))
@@ -68,6 +78,8 @@ export default async function ReportsPage({
   const expense = data.expenses.reduce((sum, row) => sum + money(row.amount), 0)
   // Stock is valued at cost for the CEO and at sell price for everyone else.
   const showCost = canSeeCost(user.role)
+  // Supplier bill values (Bought by category): wider than cost. See canSeeBillValues.
+  const showBillValues = canSeeBillValues(user.role)
   const stock = data.inventory.reduce(
     (sum, row) => sum + row.quantity * money(showCost ? row.product.costPrice : row.product.sellingPrice),
     0
@@ -170,7 +182,14 @@ export default async function ReportsPage({
   const shopsInScope = scopedShop ? branches.filter((branch) => branch.id === scopedShop) : branches
   await Promise.all(
     shopsInScope.map(async (branch) => {
-      const collected = (await receiptsInWindow({ branchId: branch.id, start: data.period.start, end: data.period.end })).total
+      const collected = (
+        await receiptsInWindow({
+          branchId: branch.id,
+          start: data.period.start,
+          end: data.period.end,
+          userId: reach.mine ? user.id : undefined,
+        })
+      ).total
       if (!shopRows[branch.id] && collected <= 0) return
       shopRows[branch.id] ??= emptyShopRow(branch)
       shopRows[branch.id].collected = collected
@@ -195,11 +214,16 @@ export default async function ReportsPage({
     start: data.period.start,
     end: data.period.end,
     showCost,
+    showBillValues,
     sales: data.sales,
+    userId: reach.mine ? user.id : undefined,
+    purchases: reach.purchases,
   })
 
   const selectedBranch = branches.find((b) => b.id === selectedBranchId)
-  const scope = selectedBranch ? `${selectedBranch.name} (${selectedBranch.code})` : "All shops together"
+  const shopScope = selectedBranch ? `${selectedBranch.name} (${selectedBranch.code})` : "All shops together"
+  // One person's report says so on screen and on paper.
+  const scope = reach.mine ? `${shopScope} · ${user.name || user.email}'s own work` : shopScope
   const label = periodLabel(range, data.period.from, data.period.to)
 
   const pack: ReportsPack = {
@@ -237,6 +261,14 @@ export default async function ReportsPage({
       returns: data.loggedReturns,
     },
     byShop,
+    shows: {
+      stock: reach.stock,
+      expenses: reach.expenses,
+      customers: reach.customers,
+      suppliers: reach.suppliers,
+      purchases: reach.purchases,
+      swaps: reach.swaps,
+    },
     debtors: data.debtors.map((row) => ({
       id: row.id,
       name: row.name,
@@ -281,7 +313,11 @@ export default async function ReportsPage({
     <div className="space-y-6">
       <PageHeader
         title="Reports"
-        description={`Sales, money in, stock, and who still owes for ${label}.`}
+        description={
+          reach.mine
+            ? `Your own sales, returns and the money you took for ${label}.`
+            : `Sales, money in, stock, and who still owes for ${label}.`
+        }
       />
       <ReportsClientView
         pack={pack}
@@ -352,9 +388,11 @@ export default async function ReportsPage({
         from={data.period.from}
         date={data.period.to}
         stockSince={firstMove?.businessDate ?? watDayKey()}
+        showBillValues={showBillValues}
+        reach={reach}
       />
       {/* Returns outward: what went back to which supplier, how many, and the value. */}
-      <SupplierReturnsReport rows={supplierReturns.rows} periodLabel={label} />
+      {reach.purchases ? <SupplierReturnsReport rows={supplierReturns.rows} periodLabel={label} /> : null}
     </div>
   )
 }

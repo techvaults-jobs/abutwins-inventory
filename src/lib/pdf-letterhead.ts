@@ -1,8 +1,9 @@
 import type { jsPDF } from "jspdf"
+import { edition } from "@/lib/edition"
 import { letterheadContactLine, type LetterheadBrand } from "@/lib/letterhead"
 
-const NAVY: [number, number, number] = [0, 27, 206]
-const LIME: [number, number, number] = [24, 192, 32]
+const NAVY = edition.shellRgb
+const LIME = edition.ruleRgb
 const MUTED: [number, number, number] = [100, 116, 139]
 const PAPER: [number, number, number] = [248, 250, 252]
 
@@ -73,7 +74,7 @@ export function drawPdfLetterhead(
   doc.text(brand.name, textLeft, full ? 13 : 8)
   doc.setFont("helvetica", "normal")
   doc.setFontSize(7)
-  doc.setTextColor(124, 255, 134)
+  doc.setTextColor(...edition.shellLabelRgb)
   if (brand.tagline) doc.text(brand.tagline.toUpperCase(), textLeft, full ? 18 : 12)
 
   doc.setTextColor(255, 255, 255)

@@ -16,7 +16,7 @@ import { formatCurrency, generateDocNumber } from "@/lib/utils"
 import { BillLine, fitIdentities, type BillLineItem, type BillProduct } from "./bill-line"
 
 type Shop = { id: string; name: string; code: string }
-type Supplier = { id: string; name: string; phone?: string | null; city: string | null; country: string | null }
+type Supplier = { id: string; name: string; phone?: string | null; city: string | null; country: string | null; kind?: string }
 type Brand = { id: string; name: string }
 type Category = { id: string; name: string }
 type Product = BillProduct
@@ -565,6 +565,7 @@ export function UploadStockWizard({
                 {listedSuppliers.map((supplier) => (
                   <option key={supplier.id} value={supplier.id}>
                     {supplier.name}
+                    {supplier.kind === "NEIGHBOR" ? " · neighbouring shop" : ""}
                     {supplier.city || supplier.country
                       ? ` · ${[supplier.city, supplier.country].filter(Boolean).join(", ")}`
                       : ""}

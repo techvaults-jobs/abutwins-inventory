@@ -1,3 +1,5 @@
+import { edition } from "@/lib/edition"
+
 export const pageTitles: Record<string, string> = {
   "/dashboard": "Home",
   "/uploads": "Upload stock",
@@ -13,6 +15,7 @@ export const pageTitles: Record<string, string> = {
   "/imei": "Phone numbers (IMEI)",
   "/imei/intake": "One phone at a time",
   "/inventory": "Shop stock",
+  "/inventory/batches": "Batches and expiry",
   "/incoming": "Goods on the way",
   "/sales": "Sales",
   "/pos": "Sell now",
@@ -20,6 +23,7 @@ export const pageTitles: Record<string, string> = {
   "/customers": "Customers & money owed",
   "/suppliers": "Suppliers",
   "/transfers": "Shop to shop (Stock Transfer)",
+  "/dealers": "Given to dealers",
   "/neighbor-fills": "Stock Outsourcing (Neighbour shop fill)",
   "/profits": "Profit",
   "/owner": "Business today",
@@ -28,6 +32,9 @@ export const pageTitles: Record<string, string> = {
   "/accounts/balance-sheet": "Balance sheet",
   "/accounts/profit-and-loss": "Profit & loss",
   "/accounts/cash-flow": "Cash flow",
+  "/accounts/sales-summary": "Sales summary",
+  "/accounts/corrections": "Corrections",
+  "/help/balance-sheet": "Reading the balance sheet",
   "/returns": "Returns",
   "/swaps": "Swap Deal",
   "/repairs": "Repairs",
@@ -59,11 +66,12 @@ export const pageTitles: Record<string, string> = {
   "/expenses/new": "Ask for a shop bill",
   "/branches/new": "Open a shop",
   "/transfers/new": "Start a transfer",
+  "/dealers/new": "Give to a dealer",
   "/staff/new": "Add a staff member",
 }
 
 export function titleFor(pathname: string) {
   if (pageTitles[pathname]) return pageTitles[pathname]
   const match = Object.keys(pageTitles).find((key) => pathname.startsWith(`${key}/`))
-  return match ? pageTitles[match] : "Abu Twins"
+  return match ? pageTitles[match] : edition.shortName
 }

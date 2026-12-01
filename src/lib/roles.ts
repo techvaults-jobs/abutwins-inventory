@@ -83,6 +83,17 @@ export function canSeeCost(role: UserRole) {
 }
 
 /**
+ * What supplier bills came to on Reports: bought, sent back and net bought,
+ * by category and line by line. The client asked for the Vault Manager to see
+ * these values, as the CEO does: she loads the bills, types their costs and
+ * sees each bill's total on Goods from supplier already. Profit, cost of what
+ * sold and stock at cost stay with canSeeCost.
+ */
+export function canSeeBillValues(role: UserRole) {
+  return canSeePriceListCost(role) || role === "VAULT_MANAGER"
+}
+
+/**
  * Who sets an item's prices: cost, lowest and selling. The client asked for
  * the branch manager to price alongside the CEO and the main admin, so a new
  * item can be priced the moment it is added and sold straight away, without

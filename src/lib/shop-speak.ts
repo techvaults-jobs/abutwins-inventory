@@ -1,4 +1,5 @@
 import { titleFor } from "@/components/layout/titles"
+import { edition } from "@/lib/edition"
 import { statusLabel } from "@/lib/status"
 
 const RECORD_KINDS: Record<string, string> = {
@@ -136,7 +137,7 @@ export function pageNameFromPath(path: string | null | undefined) {
   if (clean.startsWith("/api/auth") || clean === "/login") return "Sign in"
   if (clean.startsWith("/api/")) return "Sign in and shop work"
   const title = titleFor(clean)
-  if (title === "Abu Twins") return "A shop page"
+  if (title === edition.shortName) return "A shop page"
   return title
 }
 

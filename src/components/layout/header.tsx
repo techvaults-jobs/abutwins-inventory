@@ -21,6 +21,9 @@ import { ShopSwitch } from "@/components/shop-switch"
 import { BrandBusyOverlay } from "@/components/brand-busy-overlay"
 import { InstallAppGuide, InstallAppMenuItem } from "@/components/install-app"
 import { NotificationBell } from "@/components/notifications/notification-bell"
+import { BrandMark } from "@/components/brand-mark"
+import { edition } from "@/lib/edition"
+import Link from "next/link"
 
 /**
  * The top bar carries the page name on the left and the few controls that are
@@ -101,6 +104,17 @@ export function Header({
         >
           <Menu className="h-5 w-5" />
         </Button>
+        {/* With the side bar out of sight, the logo moves up here so every
+            screen still says whose system this is. */}
+        {edition.id === "stockvaults" ? (
+          <Link
+            href="/dashboard"
+            aria-label="Home"
+            className={desktopSidebar ? "shrink-0 lg:hidden" : "shrink-0"}
+          >
+            <BrandMark size={28} className="border border-border" />
+          </Link>
+        ) : null}
         {!isHome ? (
           <button
             type="button"
@@ -148,7 +162,11 @@ export function Header({
           className="hidden h-9 items-center gap-2 rounded-lg border border-input bg-muted/50 pl-3 pr-2 text-[13px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground 2xl:flex"
         >
           <Search className="h-4 w-4" />
-          <span>Find an IMEI, an invoice, a supplier, or a customer</span>
+          <span>
+            {edition.id === "stockvaults"
+              ? "Search items, invoices, customers"
+              : "Find an IMEI, an invoice, a supplier, or a customer"}
+          </span>
           <kbd className="ml-2 rounded border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium">⌘K</kbd>
         </button>
         <Button variant="ghost" size="icon" onClick={() => setCommandOpen(true)} className="2xl:hidden" aria-label="Search">
@@ -184,7 +202,13 @@ export function Header({
               type="button"
               className="flex h-10 items-center gap-2 rounded-lg pl-1 pr-2 text-left transition-colors hover:bg-muted"
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+              <span
+                className={
+                  edition.id === "stockvaults"
+                    ? "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background"
+                    : "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+                }
+              >
                 {initials}
               </span>
               <span className="hidden min-w-0 max-w-[10rem] leading-tight xl:block">

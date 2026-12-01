@@ -1,5 +1,6 @@
 "use server"
 
+import { reportReach } from "@/lib/report-reach"
 import { revalidatePath } from "next/cache"
 import { Prisma, type UserRole } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
@@ -66,7 +67,11 @@ function mayCorrectOpening(role: UserRole, canUpload: boolean) {
 
 async function viewer() {
   const user = await requireUser()
-  const [uploads, reports] = await Promise.all([can(user.role, "view.uploads"), can(user.role, "view.reports")])
+  // Reports opens opening stock only for someone whose Reports reach stock (see reportReach).
+  const [uploads, reports] = await Promise.all([
+    can(user.role, "view.uploads"),
+    can(user.role, "view.reports").then(async (open) => open && (await reportReach(user.role)).stock),
+  ])
   const canUpload = await can(user.role, "action.upload")
   return {
     user,
@@ -1212,7 +1217,9 @@ export async function reopenOpeningStock(formData: FormData): Promise<{ error?: 
 export async function getOpeningReport(requestedBranchId?: string) {
   const user = await requireUser()
   await healOpeningStockBills()
-  if (!(await can(user.role, "view.reports"))) return { shops: [], lines: [], boughtSince: [] }
+  if (!(await can(user.role, "view.reports")) || !(await reportReach(user.role)).stock) {
+    return { shops: [], lines: [], boughtSince: [] }
+  }
   const scoped = await scopedBranchId(user.role, user.branchId, requestedBranchId)
   const branchId = scoped || requestedBranchId || null
 

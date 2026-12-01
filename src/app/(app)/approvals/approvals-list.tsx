@@ -7,7 +7,8 @@ import { ActionForm } from "@/components/action-form"
 import { FilterChips } from "@/components/filter-chips"
 import { StatusBadge } from "@/components/shared"
 import { DataTable, type DataColumn } from "@/components/data-table"
-import { formatShopWhen } from "@/lib/lagos-day"
+import { DayRangeFilter } from "@/components/day-range-filter"
+import { formatShopWhen, matchesDayRange } from "@/lib/lagos-day"
 import { recordKindLabel } from "@/lib/shop-speak"
 import { statusLabel } from "@/lib/status"
 
@@ -41,19 +42,21 @@ export function ApprovalsList({
 }) {
   const [status, setStatus] = useState<ApprovalFilter>("PENDING")
 
+  const [range, setRange] = useState({ from: "", to: "" })
+  const inRange = useMemo(() => rows.filter((row) => matchesDayRange(row.requestedAt, range.from, range.to)), [rows, range])
   const filtered = useMemo(
-    () => rows.filter((row) => (status === "all" ? true : row.status === status)),
-    [rows, status]
+    () => inRange.filter((row) => (status === "all" ? true : row.status === status)),
+    [inRange, status]
   )
 
   const counts = useMemo(
     () => ({
-      all: rows.length,
-      PENDING: rows.filter((row) => row.status === "PENDING").length,
-      APPROVED: rows.filter((row) => row.status === "APPROVED").length,
-      REJECTED: rows.filter((row) => row.status === "REJECTED").length,
+      all: inRange.length,
+      PENDING: inRange.filter((row) => row.status === "PENDING").length,
+      APPROVED: inRange.filter((row) => row.status === "APPROVED").length,
+      REJECTED: inRange.filter((row) => row.status === "REJECTED").length,
     }),
-    [rows]
+    [inRange]
   )
 
   const columns: DataColumn<ApprovalRow>[] = [
@@ -94,11 +97,13 @@ export function ApprovalsList({
       columns={columns}
       rowKey={(row) => row.id}
       noun="requests"
-      filterKey={status}
+      filterKey={`${status}|${range.from}|${range.to}`}
       initialSort={{ id: "when", dir: "desc" }}
       searchText={(row) => [statusLabel(row.type), recordKindLabel(row.entityType), row.reason, row.requester.name].filter(Boolean).join(" ")}
       searchPlaceholder="Search request, reason or who asked"
       filters={
+        <div className="space-y-3">
+        <DayRangeFilter label="When it was asked" from={range.from} to={range.to} onChange={setRange} />
         <FilterChips
           label="Decision"
           activeKey={status}
@@ -110,6 +115,7 @@ export function ApprovalsList({
             { key: "all", label: "All", count: counts.all },
           ]}
         />
+        </div>
       }
       card={(row) => ({
         title: statusLabel(row.type),

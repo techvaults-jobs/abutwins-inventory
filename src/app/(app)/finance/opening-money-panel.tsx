@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { edition } from "@/lib/edition"
 import { useState } from "react"
 import { ArrowDownLeft, ArrowUpRight, ChevronRight } from "lucide-react"
 import { ActionForm } from "@/components/action-form"
@@ -312,7 +313,7 @@ export function OpeningMoneyPanel({
               </div>
               <div className="space-y-1">
                 <Label htmlFor="bank-holder">Name on the account</Label>
-                <Input id="bank-holder" name="accountName" placeholder="Abu Twins Softskills, if it is on the account" />
+                <Input id="bank-holder" name="accountName" placeholder={edition.id === "stockvaults" ? "The business name, if it is on the account" : "Abu Twins Softskills, if it is on the account"} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="bank-opening">Opening balance, in naira</Label>

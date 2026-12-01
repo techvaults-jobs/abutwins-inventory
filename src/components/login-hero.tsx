@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { MapPin, Play, X } from "lucide-react"
 import { BrandLockup } from "@/components/brand-mark"
+import { edition } from "@/lib/edition"
 
 const LOOP = "/media/shop-loop.mp4"
 const FILM = "/media/shop-film.mp4"
@@ -78,7 +79,7 @@ function WatchButton({ onClick, compact = false }: { onClick: () => void; compac
       className="group inline-flex shrink-0 items-center gap-3 rounded-full bg-white/12 py-1.5 pl-1.5 pr-5 text-sm font-medium text-white ring-1 ring-white/30 backdrop-blur-md transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/60"
     >
       <span
-        className={`flex items-center justify-center rounded-full bg-white text-[#001BCE] shadow-[0_0_24px_rgba(255,255,255,0.35)] transition group-hover:scale-105 ${compact ? "h-8 w-8" : "h-10 w-10"}`}
+        className={`flex items-center justify-center rounded-full bg-white text-shell shadow-[0_0_24px_rgba(255,255,255,0.35)] transition group-hover:scale-105 ${compact ? "h-8 w-8" : "h-10 w-10"}`}
       >
         <Play className={`${compact ? "h-3.5 w-3.5" : "h-4 w-4"} translate-x-[1px] fill-current`} />
       </span>
@@ -93,6 +94,41 @@ function WatchButton({ onClick, compact = false }: { onClick: () => void; compac
  * less motion get the still frame instead of the loop.
  */
 export function LoginHero() {
+  return edition.id === "stockvaults" ? <StockVaultsHero /> : <ShopHero />
+}
+
+/**
+ * StockVaults: no shop film, since the business is not ours to film. Black
+ * with the company's logo, and one plain line about what the system does.
+ */
+function StockVaultsHero() {
+  return (
+    <>
+      <section className="hidden min-h-screen flex-col justify-between border-r border-border bg-muted/40 p-12 lg:flex xl:p-14">
+        <BrandLockup />
+        <div className="max-w-xl space-y-5">
+          <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+            <span className="h-1.5 w-1.5 bg-primary" aria-hidden /> Stock, sales and money
+          </p>
+          <h2 className="text-5xl font-semibold leading-[1.05] tracking-tight xl:text-6xl">
+            Every item, every sale, every branch.
+          </h2>
+          <p className="max-w-md text-lg leading-relaxed text-muted-foreground">
+            A sale below the floor price needs permission, and every change records who made it.
+          </p>
+        </div>
+        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">StockVaults by TechVaults</p>
+      </section>
+      <section className="flex flex-col justify-between gap-6 border-b border-border bg-muted/40 p-5 lg:hidden">
+        <BrandLockup compact />
+        <p className="max-w-[16rem] text-xl font-semibold leading-tight tracking-tight">Every item, every sale, every branch.</p>
+      </section>
+    </>
+  )
+}
+
+/** Abu Twins: the shop floor on film behind the sign-in. */
+function ShopHero() {
   const loopRef = useRef<HTMLVideoElement>(null)
   const [filmOpen, setFilmOpen] = useState(false)
 
@@ -107,7 +143,7 @@ export function LoginHero() {
   return (
     <>
       {/* Wide screens: the film fills the left half. */}
-      <section className="relative hidden min-h-screen overflow-hidden bg-[#001BCE] text-white lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-14">
+      <section className="relative hidden min-h-screen overflow-hidden bg-shell text-white lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-14">
         <video
           ref={loopRef}
           src={LOOP}
@@ -158,7 +194,7 @@ export function LoginHero() {
       </section>
 
       {/* Phones: a still banner above the form. No autoplay, to spare data. */}
-      <section className="relative h-60 overflow-hidden bg-[#001BCE] text-white sm:h-72 lg:hidden">
+      <section className="relative h-60 overflow-hidden bg-shell text-white sm:h-72 lg:hidden">
         <img src={POSTER} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[50%_30%]" />
         <div
           aria-hidden

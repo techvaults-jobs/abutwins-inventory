@@ -9,6 +9,7 @@ import { canSeeBusinessTotals, canSeeProfit } from "@/lib/roles"
 import { money } from "@/lib/utils"
 import { lineValueAfterOrderDiscount } from "@/lib/sale-money"
 import { recentWatDays, shiftWatDay, watBounds, watDayKey } from "@/lib/lagos-day"
+import { stillOut } from "@/lib/consignment"
 
 /**
  * The owner's board. It answers what the CEO actually asks — how many goods are
@@ -377,6 +378,24 @@ export async function getOwnerBoard(dayKey?: string) {
     const current = valueByCategory.get(key) ?? { units: 0, value: 0 }
     current.units += row.quantity
     current.value += row.quantity * money(row.product.costPrice)
+    valueByCategory.set(key, current)
+  }
+  // Goods with another dealer are still ours until billed, so they count in
+  // what our stock is worth, under their own category.
+  const dealerLines = await prisma.consignmentLine.findMany({
+    where: { consignment: { status: "OPEN", ...shopWhere } },
+    select: {
+      quantity: true, returnedQty: true, billedQty: true, costPrice: true,
+      product: { select: { category: { select: { name: true } } } },
+    },
+  })
+  for (const line of dealerLines) {
+    const out = stillOut(line)
+    if (!out) continue
+    const key = line.product.category.name
+    const current = valueByCategory.get(key) ?? { units: 0, value: 0 }
+    current.units += out
+    current.value += out * money(line.costPrice)
     valueByCategory.set(key, current)
   }
   const stockValue = [...valueByCategory.entries()]

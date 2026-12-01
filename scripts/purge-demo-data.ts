@@ -130,6 +130,8 @@ async function main() {
   await prisma.financeEntry.deleteMany()
   await prisma.ledgerEntry.deleteMany()
   await prisma.payment.deleteMany()
+  // Dealer hand-over lines point at units, so they go before the units.
+  await prisma.consignmentLine.deleteMany()
   await prisma.bankAccount.deleteMany()
   await prisma.saleItem.deleteMany()
   await prisma.stockReturn.deleteMany()
@@ -139,6 +141,8 @@ async function main() {
   await prisma.dayClose.deleteMany()
   await prisma.imeiRecord.deleteMany()
   await prisma.sale.deleteMany()
+  // A billed hand-over is pointed at by its sale, so it goes after the sales.
+  await prisma.consignment.deleteMany()
   await prisma.incomingItem.deleteMany()
   await prisma.incomingLot.deleteMany()
   await prisma.openingStock.deleteMany()

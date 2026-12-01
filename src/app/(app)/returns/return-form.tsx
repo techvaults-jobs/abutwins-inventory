@@ -59,21 +59,15 @@ type FoundSale = {
 
 export type ReturnBank = { id: string; label: string; branchId: string }
 
-/** Money goes back by bank from a named account; this shop's accounts first. */
+/** Refunds can leave this shop's till or one of its named bank accounts. */
 function BankSelect({ banks, branchId, label, required }: { banks: ReturnBank[]; branchId: string | null; label: string; required: boolean }) {
   const ordered = [...banks].sort((a, b) => Number(b.branchId === branchId) - Number(a.branchId === branchId))
-  if (!banks.length) {
-    return (
-      <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
-        No bank account is listed yet. Add one under Money in &amp; out before paying money back.
-      </p>
-    )
-  }
   return (
     <div className="space-y-1.5">
       <Label htmlFor="return-bank-select">{label}</Label>
       <Select id="return-bank-select" name="bankAccountId" required={required} defaultValue="">
-        <option value="">{required ? "Pick the bank account" : "Pick the bank account (when money goes back)"}</option>
+        <option value="">{required ? "Pick where the money comes from" : "Pick where the money goes back"}</option>
+        <option value="CASH">Cash (from this shop&apos;s till)</option>
         {ordered.map((bank) => (
           <option key={bank.id} value={bank.id}>
             {bank.label}
@@ -460,7 +454,7 @@ function OutcomeFields({
   const outcomeOptions = !fullControl
     ? [
         { value: "REPLACEMENT", label: "Replacement from our stock" },
-        { value: "REFUND", label: "Refund (paid by bank)" },
+        { value: "REFUND", label: "Refund (cash or bank)" },
       ]
     : isInvoicePath
     ? [
@@ -657,7 +651,7 @@ function OutcomeFields({
       {(outcome === "REFUND" || outcome === "CREDIT_NOTE") && !isReplace && (
         <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
           {outcome === "REFUND"
-            ? "The refund uses the return item value above. Anything the customer still owed on the invoice is cleared first; only what they paid comes back, by bank."
+            ? "The refund uses the return item value above. Anything the customer still owed on the invoice is cleared first; choose Cash or a bank account for the amount paid back."
             : "Credit note will use the return item value above."}{" "}
           The original invoice stays on the books.
         </p>

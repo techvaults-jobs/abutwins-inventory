@@ -2,18 +2,22 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { Package, Smartphone } from "lucide-react"
+import { FileSpreadsheet, Package, Smartphone } from "lucide-react"
 import { completeReturn, correctReturnValue, restockReturn, undoReturnSendBack } from "@/app/actions/ops"
 import { ActionForm } from "@/components/action-form"
+import { DayRangeFilter } from "@/components/day-range-filter"
 import { DifferenceSettle } from "@/components/difference-settle"
 import { StatusBadge } from "@/components/shared"
 import { DataTable, type DataColumn } from "@/components/data-table"
+import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { WorkflowSteps } from "@/components/workflow-steps"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
+import { downloadTable } from "@/lib/download-table"
 import { cn } from "@/lib/utils"
-import { formatShopWhen } from "@/lib/lagos-day"
+import { formatShopWhen, matchesDayRange, watDayKey } from "@/lib/lagos-day"
+import { statusLabel } from "@/lib/status"
 import { formatCurrency, money } from "@/lib/utils"
 import { useUrlFilter } from "@/lib/use-url-filter"
 
@@ -223,7 +227,7 @@ function offShelf(row: { status: string; faultClass: string; outcome: string }) 
 
 /**
  * Which bank the money moves through. The return's own shop's accounts come
- * first. Money going back to a customer always leaves by bank: safer than cash
+ * first. Money going back to a customer can leave by cash or bank
  * from the till, and most refunds are transfers anyway.
  */
 function BankPicker({
@@ -238,20 +242,14 @@ function BankPicker({
   required: boolean
 }) {
   const ordered = [...banks].sort((a, b) => Number(b.branchId === branchId) - Number(a.branchId === branchId))
-  if (!banks.length) {
-    return (
-      <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
-        No bank account is listed yet. Add one under Money in &amp; out, then come back to apply this.
-      </p>
-    )
-  }
   return (
     <label className="block space-y-1.5 text-sm">
       <span className="font-medium">{label}</span>
       <Select name="bankAccountId" required={required} defaultValue="">
         <option value="" disabled={required}>
-          {required ? "Pick the bank account" : "Which bank received it (optional)"}
+          {required ? "Pick where the money comes from" : "Which bank received it (optional)"}
         </option>
+        <option value="CASH">Cash (from this shop&apos;s till)</option>
         {ordered.map((bank) => (
           <option key={bank.id} value={bank.id}>
             {bank.label}
@@ -263,7 +261,7 @@ function BankPicker({
 }
 
 const OUTCOME_CHOICES = [
-  { value: "REFUND", label: "Refund (paid by bank)" },
+  { value: "REFUND", label: "Refund (cash or bank)" },
   { value: "REPLACEMENT", label: "Replacement from our stock" },
   { value: "CREDIT_NOTE", label: "Credit note" },
   { value: "REPAIR", label: "Repair", phoneOnly: true },
@@ -413,7 +411,7 @@ function ApplyForm({
           <>
             <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
               This will {refundWords(returnValue, row.invoice)} without editing the original invoice.
-              {refundOut > 0 ? " Refunds are paid by bank." : ""}
+              {refundOut > 0 ? " Choose cash or a bank account for the refund." : ""}
             </p>
             {/* Only when money actually goes back: a refund on a sale still owed
                 just clears the debt, with nothing to pay out. */}
@@ -457,22 +455,67 @@ export function ReturnsList({
   initialStatus?: string
 }) {
   const [status, setStatus] = useUrlFilter(initialStatus, RETURN_FILTERS)
-
-  const filtered = useMemo(
-    () => rows.filter((row) => (status === "all" ? true : row.status === status)),
-    [rows, status]
-  )
-
-  const counts = useMemo(() => {
-    const byStatus: Record<string, number> = { all: rows.length }
-    for (const row of rows) byStatus[row.status] = (byStatus[row.status] ?? 0) + 1
-    return byStatus
-  }, [rows])
-
+  const [range, setRange] = useState({ from: "", to: "" })
   const [open, setOpen] = useState<ReturnRow | null>(null)
   const whenOf = (row: ReturnRow) => row.completedAt ?? row.approvedAt ?? row.createdAt
   const valueOf = (row: ReturnRow) => row.returnValue ?? money(row.refundAmount)
   const itemName = (row: ReturnRow) => row.imei?.productName ?? row.saleItem?.productName ?? ""
+
+  // The period picks returns by when they were finished; the stage counts and
+  // the Excel download then count inside that period.
+  const inRange = useMemo(
+    () => rows.filter((row) => matchesDayRange(whenOf(row), range.from, range.to)),
+    [rows, range]
+  )
+
+  const filtered = useMemo(
+    () => inRange.filter((row) => (status === "all" ? true : row.status === status)),
+    [inRange, status]
+  )
+
+  const counts = useMemo(() => {
+    const byStatus: Record<string, number> = { all: inRange.length }
+    for (const row of inRange) byStatus[row.status] = (byStatus[row.status] ?? 0) + 1
+    return byStatus
+  }, [inRange])
+
+  const stamp = watDayKey()
+  const period = range.from || range.to ? `-${range.from || "start"}-to-${range.to || stamp}` : ""
+
+  function exportRows(rowsToExport: ReturnRow[]) {
+    return [
+      [
+        "Date",
+        "Return",
+        "Type",
+        "Customer",
+        "Item",
+        "IMEI / serial",
+        "Invoice",
+        "Outcome",
+        "Reason",
+        "Value (₦)",
+        "Replacement value (₦)",
+        "Balance (₦)",
+        "Status",
+      ],
+      ...rowsToExport.map((row) => [
+        formatShopWhen(whenOf(row)),
+        row.returnNumber,
+        row.imei ? "Phone" : row.saleItem ? "Item" : "",
+        row.customer.name,
+        itemName(row),
+        row.imei ? deviceLabel(row.imei) : "",
+        row.invoice?.invoiceNumber ?? "",
+        rowOutcomeLabel(row),
+        reasonLabel(row.reason),
+        valueOf(row) ?? "",
+        row.replacementValue ?? "",
+        row.balanceAmount ?? "",
+        statusLabel(row.status),
+      ]),
+    ]
+  }
 
   const columns: DataColumn<ReturnRow>[] = [
     {
@@ -561,7 +604,7 @@ export function ReturnsList({
         columns={columns}
         rowKey={(row) => row.id}
         noun="returns"
-        filterKey={status}
+        filterKey={`${status}|${range.from}|${range.to}`}
         onRowClick={setOpen}
         searchText={(row) =>
           [row.returnNumber, row.customer.name, row.imei?.imei1, row.imei?.serialNumber, itemName(row), row.invoice?.invoiceNumber]
@@ -569,6 +612,27 @@ export function ReturnsList({
             .join(" ")
         }
         searchPlaceholder="Search return, customer, IMEI or invoice"
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-10"
+            onClick={() => downloadTable(exportRows(filtered), `returns${period}-${stamp}.xlsx`, "xlsx")}
+            aria-label="Download these returns as Excel"
+          >
+            <FileSpreadsheet className="h-4 w-4 sm:mr-1.5" />
+            <span className="hidden sm:inline">Excel</span>
+          </Button>
+        }
+        filters={
+          <DayRangeFilter
+            label="When it was returned"
+            from={range.from}
+            to={range.to}
+            onChange={setRange}
+          />
+        }
         card={(row) => ({
           title: row.customer.name,
           subtitle: `${row.returnNumber} · ${itemName(row) || "No item recorded"}`,
@@ -583,7 +647,13 @@ export function ReturnsList({
             </>
           ),
         })}
-        empty={rows.length === 0 ? "No returns on the books yet." : "No return matches this stage. Tap another step above."}
+        empty={
+          rows.length === 0
+            ? "No returns on the books yet."
+            : range.from || range.to
+              ? "No return in this period matches this stage."
+              : "No return matches this stage. Tap another step above."
+        }
       />
 
       <Sheet open={Boolean(open)} onOpenChange={(value) => !value && setOpen(null)}>
@@ -736,7 +806,7 @@ function UndoSendBack({
           <span className="mb-1 block text-xs font-medium text-muted-foreground">What the customer got</span>
           <Select name="outcome" value={outcome} onChange={(event) => setOutcome(event.target.value)}>
             <option value="CREDIT_NOTE">Credit note (clears what they owe; any rest to spend at the till)</option>
-            <option value="REFUND">Refund (clears what they owe; any rest paid back by bank)</option>
+            <option value="REFUND">Refund (clears what they owe; any rest paid back by cash or bank)</option>
           </Select>
         </label>
         {outcome === "REFUND" ? <BankPicker banks={banks} branchId={row.branchId} label="Bank the refund is paid from (if money goes back)" required={false} /> : null}

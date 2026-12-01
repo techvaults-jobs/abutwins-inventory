@@ -62,7 +62,7 @@ export function ManualDocument({
         <ol className="mt-2 columns-1 gap-x-8 text-[12px] sm:columns-2">
           {data.sections.map((section, index) => (
             <li key={section.id} className="break-inside-avoid py-0.5">
-              <a href={`#manual-${section.id}`} className="text-[#001BCE] print:text-slate-800 print:no-underline">
+              <a href={`#manual-${section.id}`} className="text-shell print:text-slate-800 print:no-underline">
                 {index + 1}. {section.title}
               </a>
             </li>
@@ -81,7 +81,7 @@ export function ManualDocument({
             className="manual-section border-b border-slate-200 px-6 py-5"
           >
             {showGroup ? (
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#001BCE]">{section.group}</p>
+              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-shell">{section.group}</p>
             ) : null}
             <h2 className="text-base font-semibold">
               {index + 1}. {section.title}

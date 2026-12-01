@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { BrandMark } from "@/components/brand-mark"
 import { BrandBusyOverlay } from "@/components/brand-busy-overlay"
 import { LoginHero } from "@/components/login-hero"
+import { edition } from "@/lib/edition"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PasswordInput } from "@/components/ui/password-input"
@@ -43,7 +44,7 @@ export default function LoginPage() {
       setLoading(false)
       // Never says which part was wrong, so it cannot be used to find real emails.
       setError(
-        "That email or password is not correct. Use exactly the email you were given (a @gmail.com and an @abutwins.com address are different logins), and mind capital letters in the password. Forgotten it? The main admin or the CEO can reset it on Staff."
+        `That email or password is not correct. Use exactly the email you were given (a @gmail.com and ${edition.id === "stockvaults" ? "a work" : "an @abutwins.com"} address are different logins), and mind capital letters in the password. Forgotten it? The main admin or the CEO can reset it on Staff.`
       )
       return
     }
@@ -144,7 +145,9 @@ function SiteFooter() {
   return (
     <footer className="border-t border-border/70 px-6 py-5">
       <div className="mx-auto flex max-w-xl flex-wrap items-center justify-center gap-x-6 gap-y-3 text-xs text-muted-foreground sm:justify-between">
-        <p className="whitespace-nowrap">© {new Date().getFullYear()} Abu Twins Softskills Investment</p>
+        <p className="whitespace-nowrap">
+          © {new Date().getFullYear()} {edition.id === "stockvaults" ? "StockVaults" : "Abu Twins Softskills Investment"}
+        </p>
         <a
           href="https://techvaults.com/"
           target="_blank"

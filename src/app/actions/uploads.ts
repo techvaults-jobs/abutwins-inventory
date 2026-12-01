@@ -1,6 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { edition } from "@/lib/edition"
 import { ProductCondition, ProductTracking } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { recordMovement, setStock } from "@/lib/concurrency"
@@ -223,7 +224,14 @@ async function resolveOpeningTargetShops(
     where: { id: shopGate.shopId, isActive: true },
     select: { id: true, name: true, code: true },
   })
-  if (!shop) return { error: "Pick the shop this file belongs to: Iwo Road, Bodija, or Challenge, or pick All shops." }
+  if (!shop) {
+    return {
+      error:
+        edition.id === "stockvaults"
+          ? "Pick the shop this file belongs to, or pick All shops."
+          : "Pick the shop this file belongs to: Iwo Road, Bodija, or Challenge, or pick All shops.",
+    }
+  }
   return { shops: [shop] }
 }
 
@@ -627,7 +635,7 @@ export async function importOpeningStock(formData: FormData): Promise<UploadResu
     }
   }
   if (supplier.kind === "NEIGHBOR") {
-    return { error: "A neighboring shop is not a supplier carton. Use Buy from next door for that." }
+    return { error: "Opening stock is never from a neighbouring shop. Put goods collected from next door on Upload stock, Supplier bill, with that shop as the supplier." }
   }
 
   let sheets: Array<{ sheet: string; grid: string[][] }>
@@ -655,8 +663,7 @@ export async function importOpeningStock(formData: FormData): Promise<UploadResu
   }
   if (plan.units.length > 0 && targetShops.length > 1) {
     return {
-      error:
-        "An IMEI or serial belongs to one shop. Pick Iwo Road, Bodija, or Challenge. All shops is for names and piece counts that every shop should start with.",
+      error: `An IMEI or serial belongs to one shop. Pick ${edition.id === "stockvaults" ? "one shop" : "Iwo Road, Bodija, or Challenge"}. All shops is for names and piece counts that every shop should start with.`,
     }
   }
 
@@ -1191,9 +1198,12 @@ export async function getUploadProgress() {
         },
         orderBy: { name: "asc" },
       }),
+      // Neighbouring shops too: goods collected from next door go on a
+      // supplier bill from that shop, so what we owe them sits with every
+      // other supplier debt and unsold units can be sent back.
       prisma.supplier.findMany({
-        where: { isActive: true, kind: "SUPPLIER" },
-        select: { id: true, name: true, phone: true, city: true, country: true },
+        where: { isActive: true, kind: { in: ["SUPPLIER", "NEIGHBOR"] } },
+        select: { id: true, name: true, phone: true, city: true, country: true, kind: true },
         orderBy: { name: "asc" },
       }),
       prisma.purchase.findFirst({
@@ -1229,6 +1239,7 @@ export async function getUploadProgress() {
       phone: openingHouse.phone,
       city: openingHouse.city,
       country: openingHouse.country,
+      kind: "SUPPLIER",
     },
     ...suppliers.filter((row) => row.id !== openingHouse.id),
   ]

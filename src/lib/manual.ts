@@ -1,6 +1,12 @@
 import type { UserRole } from "@prisma/client"
 import { navGroups } from "@/components/layout/nav"
 import { canChangePrices, ROLE_LABELS } from "@/lib/roles"
+import { edition } from "@/lib/edition"
+
+// Abu Twins' manual names its own shops. A StockVaults company opens its own,
+// so its manual speaks of the business and its shops instead.
+const STOCKVAULTS = edition.id === "stockvaults"
+const BUSINESS = STOCKVAULTS ? "the business" : "Abu Twins"
 
 export type ManualSection = {
   id: string
@@ -112,7 +118,7 @@ const PAGES: Array<
     watch: [
       "Nothing from Excel is saved until the whole file has been read. One bad line means nothing is loaded.",
       "Sending the same phone twice is safe. A repeated IMEI or serial is counted once. A phone already on the system is left alone and is not doubled. Staff can edit later on Correct and close opening stock or Phones and items.",
-      "While a sheet or bill is uploading, a full-screen Abu Twins wait names the shop and shows a percent bar. Keep the page open until it finishes.",
+      `While a sheet or bill is uploading, a full-screen ${edition.shortName} wait names the shop and shows a percent bar. Keep the page open until it finishes.`,
       "Unpaid supplier bills appear on Finance as still owed. Opening stock never appears as money owed.",
       "Booking phones in also raises the shelf count, so Shop stock and Phone numbers (IMEI) agree from the start.",
       "A new supplier name or phone that is already on the books is refused. Pick the name already on the list.",
@@ -128,7 +134,7 @@ const PAGES: Array<
     href: "/products",
     title: "Phones & items",
     needAction: "action.catalog",
-    what: "The list of things Abu Twins sells. Each line has a name, item code, cost, lowest price, selling price, and tracking: IMEI, serial, or no number.",
+    what: `The list of things ${BUSINESS} sells. Each line has a name, item code, cost, lowest price, selling price, and tracking: IMEI, serial, or no number.`,
     doThis: [
       "Search by item code or model.",
       "If you can add items, set cost, lowest price, and selling price. Pick the tracking that matches the thing: phones use IMEI, some accessories use serial, cords use no number.",
@@ -184,7 +190,7 @@ const PAGES: Array<
       "If IMEIs in shop and In shop do not match, go to stock count or Home. Do not type a new shelf number by hand.",
     ],
     watch: ["Coming does not add to In shop until someone confirms arrival."],
-    cannot: ["This page does not move a phone to another Abu Twins shop. Use Shop to shop."],
+    cannot: [`This page does not move a phone to another ${STOCKVAULTS ? "of your shops" : "Abu Twins shop"}. Use Shop to shop.`],
     lookup: ["stock", "shelf", "in shop", "coming", "quantity"],
   },
   {
@@ -192,7 +198,7 @@ const PAGES: Array<
     href: "/incoming",
     title: "Goods on the way",
     needAction: "action.incoming",
-    what: "Book a supplier carton before it reaches Ibadan. Phones go in as IMEIs. Cords go in as a piece count. The list stays Coming until someone says they have arrived. This is not Shop to shop.",
+    what: `Book a supplier carton before it reaches ${STOCKVAULTS ? "your shops" : "Ibadan"}. Phones go in as IMEIs. Cords go in as a piece count. The list stays Coming until someone says they have arrived. This is not Shop to shop.`,
     doThis: [
       "Pick the shop the carton is going to.",
       "Add phone lines with one IMEI per line, at least 14 digits. Add no-number items with a piece count.",
@@ -270,7 +276,9 @@ const PAGES: Array<
       "If units must go back, open Send back to supplier and scan or type each IMEI, one after the other. Do not pick the supplier. The phone name, the house, and the cost fill in from that number. Check the list against the phones in front of you, then press Review and confirm. Nothing is sent until you confirm, and an unsent list stays on that device.",
     ],
     watch: [
-      "This is not Iwo Road sending a phone to Bodija or Challenge. That is Shop to shop.",
+      STOCKVAULTS
+        ? "This is not one of your shops sending a phone to another. That is Shop to shop."
+        : "This is not Iwo Road sending a phone to Bodija or Challenge. That is Shop to shop.",
       "This is not buying one unit from the shop next door for a customer. That is Buy from next door.",
       "Bills marked Loaded on Upload stock were put on the shelf from Upload stock. Units are already In shop.",
       "Never scanned versus the bill means those units were never given a number on this system.",
@@ -288,7 +296,7 @@ const PAGES: Array<
     what: "Named buyers. See who still owes us after a credit sale. When you add someone who already owed money before this software, type Opening balance they owe us. A sale can be a walk-in, but a return cannot start until a real name is on the invoice.",
     doThis: [
       "Add a person with a full name, a phone, and the shop.",
-      "If they already owe Abu Twins, type Opening balance they owe us. Leave it at zero if they start clean.",
+      `If they already owe ${BUSINESS}, type Opening balance they owe us. Leave it at zero if they start clean.`,
       "OPENING BALANCE: on a customer's or a supplier's page, Opening balance, then Add or Change. Type what stood before this software: no sign when they owed us, a minus in front when we owed them (−1400000). For a supplier, money we owed becomes an opening bill you pay like any other.",
       "READING THE BALANCE: a figure with no sign means they owe us. A minus means we owe them: for a customer it is a credit note from a return. Suppliers read the same way.",
       "For a customer already on the list, open their page and use Add or Change on Opening balance. Type the right figure and why. The difference goes on their account as its own line, so the old figure stays in the history. The CEO, the main admin, the Accountant and the Auditor can do this.",
@@ -304,7 +312,7 @@ const PAGES: Array<
     id: "suppliers",
     href: "/suppliers",
     title: "Suppliers",
-    what: "People and firms Abu Twins buys cartons from. Keep the country and city so expected goods have an origin. When you add a house Abu Twins already owed before this software, type Opening balance we still owe and pick the shop. Neighboring dealers you fill from can be marked Neighboring shop. Click a box at the top to see the houses behind that number. Click a house to drop down its bills. Invoice value, Payment, and Stock return sit on each bill. Balance shows + value owing when they owe Abu Twins, or - value owing when Abu Twins still owes them.",
+    what: `People and firms ${BUSINESS} buys cartons from. Keep the country and city so expected goods have an origin. When you add a house ${BUSINESS} already owed before this software, type Opening balance we still owe and pick the shop. Neighboring dealers you fill from can be marked Neighboring shop. Click a box at the top to see the houses behind that number. Click a house to drop down its bills. Invoice value, Payment, and Stock return sit on each bill. Balance shows + value owing when they owe ${BUSINESS}, or - value owing when ${BUSINESS} still owes them.`,
     doThis: [
       "Click a box at the top to see the houses that make that number. Value owing with a minus shows houses we have not paid. Value owing with no sign shows houses that owe us after stock return.",
       "Click a house name to drop down its bills, with invoice value, payment, stock return, and the balance. Copies of the same name sit under that one house.",
@@ -325,7 +333,7 @@ const PAGES: Array<
     href: "/transfers",
     title: "Shop to shop (Stock Transfer)",
     needAction: "action.transfer",
-    what: "Move phones and accessories that already belong to Abu Twins from one of our shops to another. Pick From (Branch) and To (Pick the branch). Find items, set Qty to send, read Cost value at unit cost, extract a sheet if you need it, then Submit. Stock stays In shop at the sending branch until the receiving branch accepts or rejects. The CEO or the main admin can accept or reject any transfer. The branch manager can only accept or reject transfers coming into their own shop. Goods intake staff can send a transfer but cannot accept or reject it on behalf of another shop.",
+    what: `Move phones and accessories that already belong to ${BUSINESS} from one of our shops to another. Pick From (Branch) and To (Pick the branch). Find items, set Qty to send, read Cost value at unit cost, extract a sheet if you need it, then Submit. Stock stays In shop at the sending branch until the receiving branch accepts or rejects. The CEO or the main admin can accept or reject any transfer. The branch manager can only accept or reject transfers coming into their own shop. Goods intake staff can send a transfer but cannot accept or reject it on behalf of another shop.`,
     doThis: [
       "Pick From (Branch) and To (Pick the branch).",
       "Find phones and piece items. Tick phones. Type Qty to send on cords and other no-number items.",
@@ -443,7 +451,7 @@ const PAGES: Array<
     href: "/finance",
     title: "Money in & out",
     needAction: "action.finance",
-    what: "Opening cash and named banks, money that moved, people who still owe us, and what Abu Twins still owes suppliers. Cashiers can open this list to call credit buyers. The main admin, the CEO, the accountant, or the records checker types the opening cash and adds each bank.",
+    what: `Opening cash and named banks, money that moved, people who still owe us, and what ${BUSINESS} still owes suppliers. Cashiers can open this list to call credit buyers. The main admin, the CEO, the accountant, or the records checker types the opening cash and adds each bank.`,
     doThis: [
       "Read Money we started with. Opening cash is the till. Each bank has a name, an account number, and an opening balance.",
       "If you may set opening money, type opening cash for the shop and save. Add a bank with its account number and opening balance.",
@@ -552,14 +560,14 @@ const PAGES: Array<
     href: "/branches",
     title: "Shops",
     needAction: "action.settings",
-    what: "Iwo Road is head office. Bodija and Challenge are the other two shops. Each shop keeps its own stock, sales, customers, and money, and staff there see only their own shop. The main admin or the CEO can open a new shop or close one. Closed shops stay in an owner list so old sales are not lost.",
+    what: `${STOCKVAULTS ? "Every shop the business runs is listed here." : "Iwo Road is head office. Bodija and Challenge are the other two shops."} Each shop keeps its own stock, sales, customers, and money, and staff there see only their own shop. The main admin or the CEO can open a new shop or close one. Closed shops stay in an owner list so old sales are not lost.`,
     doThis: [
-      "Confirm you see Iwo Road, Ibadan, Bodija, Ibadan, and Challenge, Ibadan.",
+      STOCKVAULTS ? "Confirm every shop you run is on the list, and open any that is missing." : "Confirm you see Iwo Road, Ibadan, Bodija, Ibadan, and Challenge, Ibadan.",
       "If you are the main admin or the CEO, you can open a new shop with a name, a short code, and an address.",
     ],
-    watch: ["Only Iwo Road, Bodija and Challenge appear when you sell or book new goods."],
+    watch: [STOCKVAULTS ? "Only open shops appear when you sell or book new goods." : "Only Iwo Road, Bodija and Challenge appear when you sell or book new goods."],
     cannot: ["Only the main admin or the CEO can open or close a shop."],
-    lookup: ["shop", "branch", "iwo", "challenge"],
+    lookup: STOCKVAULTS ? ["shop", "branch"] : ["shop", "branch", "iwo", "challenge"],
   },
   {
     id: "staff",

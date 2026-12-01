@@ -1,5 +1,6 @@
-import { createProduct, getProductLookups } from "@/app/actions/catalog"
+import { createProduct, getProductLookups, getProducts } from "@/app/actions/catalog"
 import { ActionForm } from "@/components/action-form"
+import { ExpiryToggle } from "@/components/expiry-toggle"
 import { FormField, FormSection } from "@/components/form-field"
 import { FormScreen, SectionCard } from "@/components/shared"
 import { Input } from "@/components/ui/input"
@@ -7,20 +8,30 @@ import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { SHOP_CONDITION_OPTIONS } from "@/lib/conditions"
 import { TRACKING_OPTIONS } from "@/lib/unit-identity"
-import { canAddItemName, setsStartingPrices } from "@/lib/rbac"
+import { canAddItemName, canSeeAllBranches, setsStartingPrices } from "@/lib/rbac"
+import { can } from "@/lib/permissions"
 import { requireUser } from "@/lib/session"
 import { CatalogLocked } from "../catalog-locked"
 import { ShopScopeFields } from "../shop-scope-fields"
+import { AddStockQuantity } from "../add-stock-quantity"
 
 const SUGGESTED_CATEGORIES = ["Phones", "Laptops", "Accessories", "Screen"]
 
 /** Register one product name, with a brand, onto the list. */
 export default async function NewProductPage() {
   const me = await requireUser()
-  const [canAdd, canPrice] = await Promise.all([canAddItemName(me.role), setsStartingPrices(me.role)])
+  const [canAdd, canPrice, allBranches, canReceive] = await Promise.all([
+    canAddItemName(me.role),
+    setsStartingPrices(me.role),
+    canSeeAllBranches(me.role),
+    can(me.role, "action.intake").then(async (allowed) => allowed || can(me.role, "action.upload")),
+  ])
   if (!canAdd) return <CatalogLocked title="Add one item" />
 
-  const lookups = await getProductLookups()
+  const [lookups, products] = await Promise.all([getProductLookups(), getProducts()])
+  const stockShops = lookups.branches
+    .filter((branch) => allBranches || branch.id === me.branchId)
+    .map(({ id, name, code }) => ({ id, name, code }))
   const categoryChoices = [
     ...SUGGESTED_CATEGORIES,
     ...lookups.categories.map((row) => row.name).filter((name) => !SUGGESTED_CATEGORIES.includes(name)),
@@ -30,7 +41,7 @@ export default async function NewProductPage() {
     <FormScreen
       backHref="/products"
       title="Add one item"
-      description="Type the real product name, the same way you say it in the shop: iPhone 13, MacBook Pro M3, Type-C charger cord. Then pick the category that name belongs to."
+      description="Add a new product name or put more countable pieces of an existing item straight onto a shop shelf. No supplier bill or payment is recorded here."
       aside={
         <SectionCard title="What this does">
           <ul className="space-y-3 text-sm text-muted-foreground">
@@ -47,14 +58,19 @@ export default async function NewProductPage() {
               <span className="font-medium text-foreground">All shops or one shop</span> decides where the name first
               appears. All shops is the usual choice so every branch can pick it.
             </li>
-            <li>
-              <span className="font-medium text-foreground">This is not stock.</span> Saving a name does not put a unit
-              on the shelf. Use Upload stock or One phone at a time for units.
-            </li>
+            <li><span className="font-medium text-foreground">Stock quantity</span> can be added for countable items without a supplier bill or payment. Phones and serial-numbered items still need their IMEI or serial entered one at a time.</li>
           </ul>
         </SectionCard>
       }
     >
+      {canReceive ? (
+        <SectionCard title="Add quantity for an item already on the system">
+          <AddStockQuantity
+            products={products.map(({ id, name, storage, color, condition, tracking, tracksExpiry }) => ({ id, name, storage, color, condition, tracking, tracksExpiry }))}
+            shops={stockShops}
+          />
+        </SectionCard>
+      ) : null}
       <ActionForm action={createProduct} submit="Save this product name" className="space-y-6">
         <FormSection title="The item">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -88,7 +104,24 @@ export default async function NewProductPage() {
                   </option>
                 ))}
               </Select>
+              <div className="mt-2">
+                <ExpiryToggle />
+              </div>
             </FormField>
+            {canReceive ? (
+              <>
+                <FormField label="Quantity to put on the shelf now" hint="For items counted by pieces. Leave 0 if you are only adding the name. Phones and serial-numbered items are received with their numbers, one at a time.">
+                  <Input name="initialQuantity" type="number" inputMode="numeric" min={0} step={1} defaultValue={0} />
+                </FormField>
+                <FormField label="Shop receiving this quantity">
+                  <Select name="initialStockBranchId" defaultValue={me.branchId || ""} emptyLabel="Pick a shop">
+                    {stockShops.map((shop) => (
+                      <option key={shop.id} value={shop.id}>{shop.name} ({shop.code})</option>
+                    ))}
+                  </Select>
+                </FormField>
+              </>
+            ) : null}
             <FormField label="How it looks">
               <Select name="condition" defaultValue="BRAND_NEW">
                 {SHOP_CONDITION_OPTIONS.map((item) => (

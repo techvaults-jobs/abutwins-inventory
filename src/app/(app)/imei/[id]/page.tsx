@@ -5,7 +5,7 @@ import { ImeiConditionForm } from "@/app/(app)/imei/condition-form"
 import { ImeiShelfStateForm } from "@/app/(app)/imei/shelf-state-form"
 import { PageHeader, StatusBadge } from "@/components/shared"
 import { WorkflowSteps } from "@/components/workflow-steps"
-import { formatCurrency, formatDateTime, money } from "@/lib/utils"
+import { cn, formatCurrency, formatDateTime, money } from "@/lib/utils"
 import { statusLabel } from "@/lib/status"
 import { phoneLookLabel } from "@/lib/phone-look"
 import { formatRecordChange } from "@/lib/shop-speak"
@@ -19,8 +19,9 @@ import { productSpecLine } from "@/lib/product-specs"
 import { shopConditionLabel } from "@/lib/conditions"
 import { normalizeStorage } from "@/lib/item-specs"
 import { formatShopWhen } from "@/lib/lagos-day"
+import { moneyIn, moneyOut, whereItIs, type Standing } from "@/lib/unit-standing"
 
-const lifecycle = ["RECEIVED", "IN_STOCK", "TRANSFERRED", "SOLD", "RETURNED", "FAULTY", "RETURNED_TO_SUPPLIER", "REPAIRED", "SWAPPED", "DISPOSED"]
+const lifecycle = ["RECEIVED", "IN_STOCK", "TRANSFERRED", "WITH_DEALER", "SOLD", "RETURNED", "FAULTY", "RETURNED_TO_SUPPLIER", "REPAIRED", "SWAPPED", "DISPOSED"]
 
 export default async function ImeiDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -56,6 +57,22 @@ export default async function ImeiDetailPage({ params }: { params: Promise<{ id:
   const warranty = record.sale
     ? warrantyState(record.sale.saleDate, record.product.warrantyDays)
     : null
+  const held = record.consignmentLines[0]?.consignment
+  const facts = {
+    status: record.status,
+    shop: record.branch.name,
+    customer: record.customer?.name ?? record.sale?.customer?.name ?? null,
+    supplier: record.supplier?.name ?? null,
+    dealer: held ? { name: held.customer.name, number: held.number } : null,
+    sale: record.sale,
+    purchase: record.purchase,
+  }
+  const standing: Array<[string, Standing]> = [
+    ["Where it is", whereItIs(facts)],
+    ["Money from the buyer", moneyIn(facts)],
+  ]
+  const owedOut = moneyOut(facts, showCost)
+  if (owedOut) standing.push(["Money to the supplier", owedOut])
 
   return (
     <div className="space-y-6">
@@ -79,6 +96,27 @@ export default async function ImeiDetailPage({ params }: { params: Promise<{ id:
           ))}
         </dl>
         {record.conditionNotes ? <p className="mt-3 text-sm text-muted-foreground">{record.conditionNotes}</p> : null}
+      </div>
+      {/* Where the phone is and where its money stands are separate questions,
+          so each gets its own answer instead of sharing one status word. */}
+      <div className={cn("grid gap-px overflow-hidden rounded-xl border border-border bg-border", standing.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+        {standing.map(([title, row]) => (
+          <div key={title} className="bg-card px-5 py-4">
+            <p className="eyebrow">{title}</p>
+            <p
+              className={cn(
+                "mt-1 font-semibold",
+                row.tone === "success" && "text-success",
+                row.tone === "warning" && "text-warning",
+                row.tone === "danger" && "text-danger",
+                row.tone === "info" && "text-info"
+              )}
+            >
+              {row.label}
+            </p>
+            {row.detail ? <p className="mt-0.5 text-xs text-muted-foreground">{row.detail}</p> : null}
+          </div>
+        ))}
       </div>
       <WorkflowSteps steps={lifecycle.map(statusLabel)} current={current} />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">

@@ -20,6 +20,8 @@ export function toPriceRow(product: Awaited<ReturnType<typeof getProducts>>[numb
     ram: product.ram,
     description: product.description,
     tracking: product.tracking,
+    tracksExpiry: product.tracksExpiry,
+    packs: product.packs,
     condition: product.condition,
     costPrice: showCost ? money(product.costPrice) : 0,
     minimumPrice: money(product.minimumPrice),

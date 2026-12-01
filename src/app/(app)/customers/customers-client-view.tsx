@@ -7,6 +7,9 @@ import { useRouter } from "next/navigation"
 import { Coins, UserCheck, Users, Wallet } from "lucide-react"
 import { DataTable, type DataColumn } from "@/components/data-table"
 import { FilterChips } from "@/components/filter-chips"
+import { PeriodPicker, type PickerRange } from "@/components/period-picker"
+import { RowsDownload } from "@/components/table-download"
+import { Toolbar } from "@/components/shared"
 import { Select } from "@/components/ui/select"
 import { ShopTag, StatCard, StatGrid, TonePill } from "@/components/shared"
 import { formatCurrency, money } from "@/lib/utils"
@@ -23,17 +26,23 @@ type CustomerItem = {
   /** Everything they have bought and paid, summed on the server. */
   purchased: number
   paid: number
+  /** Invoices in the period on screen (all of them for All time). */
+  salesInPeriod: number
   _count: { sales: number; returns: number }
 }
 
-type Tab = "ALL" | "OWING" | "WE_OWE" | "CLEAR"
+type Tab = "ALL" | "BOUGHT" | "OWING" | "WE_OWE" | "CLEAR"
+
+type CustomerPeriod = { range: PickerRange; from: string; date: string; label: string; all: boolean }
 
 export function CustomersClientView({
   customers,
   branches,
+  period,
 }: {
   customers: CustomerItem[]
   branches: Array<{ id: string; name: string; code: string }>
+  period: CustomerPeriod
 }) {
   const router = useRouter()
   const [tab, setTab] = useState<Tab>("ALL")
@@ -54,6 +63,8 @@ export function CustomersClientView({
     [customers]
   )
 
+  const boughtCount = accounts.filter((account) => account.salesInPeriod > 0).length
+  const paidTotal = accounts.reduce((sum, account) => sum + account.paid, 0)
   const owingCount = accounts.filter((account) => account.isOwing).length
   const lifetime = accounts.reduce((sum, account) => sum + account.purchased, 0)
   const totalOwed = accounts.reduce((sum, account) => sum + account.owed, 0)
@@ -63,6 +74,7 @@ export function CustomersClientView({
   const filtered = useMemo(
     () =>
       accounts.filter((account) => {
+        if (tab === "BOUGHT" && account.salesInPeriod <= 0) return false
         if (tab === "OWING" && !account.isOwing) return false
         if (tab === "CLEAR" && (account.isOwing || account.weOwe)) return false
         if (tab === "WE_OWE" && !account.weOwe) return false
@@ -88,12 +100,12 @@ export function CustomersClientView({
       ),
     },
     { id: "shop", header: "Shop", hideBelow: "lg", sortValue: (row) => row.branch.name, cell: (row) => <ShopTag>{row.branch.code}</ShopTag> },
-    { id: "sales", header: "Sales", align: "right", hideBelow: "lg", sortValue: (row) => row._count.sales, cell: (row) => <span className="text-muted-foreground">{row._count.sales}</span> },
-    { id: "bought", header: "Bought", align: "right", sortValue: (row) => row.purchased, cell: (row) => <span className="font-medium">{formatCurrency(row.purchased)}</span> },
-    { id: "paid", header: "Paid us", align: "right", hideBelow: "xl", sortValue: (row) => row.paid, cell: (row) => <span className="text-success">{formatCurrency(row.paid)}</span> },
+    { id: "sales", header: "Sales", align: "right", hideBelow: "lg", sortValue: (row) => row.salesInPeriod, cell: (row) => <span className="text-muted-foreground">{row.salesInPeriod}</span> },
+    { id: "bought", header: period.all ? "Bought" : "Bought in period", align: "right", sortValue: (row) => row.purchased, cell: (row) => <span className="font-medium">{formatCurrency(row.purchased)}</span> },
+    { id: "paid", header: period.all ? "Paid us" : "Paid in period", align: "right", hideBelow: "xl", sortValue: (row) => row.paid, cell: (row) => <span className="text-success">{formatCurrency(row.paid)}</span> },
     {
       id: "owes",
-      header: "Balance",
+      header: period.all ? "Balance" : `Balance on ${period.date}`,
       align: "right",
       sortValue: (row) => row.balance,
       cell: (row) =>
@@ -107,8 +119,29 @@ export function CustomersClientView({
     },
   ]
 
+  const sheet = () => [
+    [period.all ? "Customers, all time" : `Customers, ${period.label}`],
+    [],
+    ["Customer", "Phone", "Shop", "Sales", period.all ? "Bought (₦)" : "Bought in period (₦)", period.all ? "Paid (₦)" : "Paid in period (₦)", period.all ? "Balance today (₦)" : `Balance on ${period.date} (₦)`],
+    ...filtered.map((row) => [row.name, row.phone, row.branch.name, row.salesInPeriod, Math.round(row.purchased), Math.round(row.paid), Math.round(row.balance)]),
+  ]
+
   return (
     <div className="space-y-5">
+      <Toolbar className="justify-between">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+          <PeriodPicker range={period.range} from={period.from} date={period.date} allowAll />
+          <TonePill tone={period.all ? "neutral" : "primary"}>{period.all ? "All time" : period.label}</TonePill>
+        </div>
+        <RowsDownload filename={`customers-${period.all ? "all-time" : `${period.from}-to-${period.date}`}`} rows={sheet()} />
+      </Toolbar>
+      {!period.all ? (
+        <p className="text-xs text-muted-foreground">
+          Bought is the invoices dated in the period, paid is the money customers handed over in it, and the balance is what each statement stood at
+          when the period ended.
+        </p>
+      ) : null}
+
       <StatGrid>
         <StatCard
           label="Customers"
@@ -118,14 +151,15 @@ export function CustomersClientView({
           onClick={() => setTab("ALL")}
         />
         <StatCard
-          label="Bought, all time"
+          label={period.all ? "Bought, all time" : "Bought in this period"}
           value={formatCurrency(lifetime)}
-          hint="What everything they took is worth"
+          hint={period.all ? "What everything they took is worth" : `${boughtCount} customer${boughtCount === 1 ? "" : "s"} bought; ${formatCurrency(paidTotal)} paid in the period`}
           icon={<Coins className="h-4 w-4" />}
           tone="primary"
+          onClick={period.all ? undefined : () => setTab("BOUGHT")}
         />
         <StatCard
-          label="Still owed to us"
+          label={period.all ? "Still owed to us" : `Owed to us on ${period.date}`}
           value={formatCurrency(totalOwed)}
           hint={`${owingCount} customer${owingCount === 1 ? "" : "s"} owing`}
           icon={<Wallet className="h-4 w-4" />}
@@ -179,6 +213,7 @@ export function CustomersClientView({
             onSelect={(key) => setTab(key as Tab)}
             chips={[
               { key: "ALL", label: "Everyone", count: accounts.length },
+              ...(period.all ? [] : [{ key: "BOUGHT", label: "Bought in this period", count: boughtCount, tone: "primary" as const }]),
               { key: "OWING", label: "Still owing", count: owingCount, tone: "warning" },
               ...(weOweCount ? [{ key: "WE_OWE", label: "We owe them", count: weOweCount }] : []),
               { key: "CLEAR", label: "Paid up", count: accounts.length - owingCount - weOweCount, tone: "success" as const },

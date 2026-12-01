@@ -17,6 +17,7 @@ import { supplierPaidInWindow } from "@/lib/supplier-pay"
 import { customersOwing } from "@/lib/owed"
 import { returnedValueBySale } from "@/lib/returned-value"
 import { customerPayOutsInWindow } from "@/lib/customer-payouts"
+import { findLedgerGaps } from "@/lib/stock-ledger"
 
 export type BooksRange = ShopRange
 
@@ -81,8 +82,11 @@ function sumSales(rows: BooksSaleRow[], returned: Map<string, number>) {
 
 export async function getBooksCheck(branchId?: string, businessDate?: string, range: BooksRange = "day", compareDate?: string) {
   const user = await requireUser()
-  // A money paper: Money in & out or Reports opens it. Who did what alone does not.
-  const allowed = (await can(user.role, "view.finance")) || (await can(user.role, "view.reports"))
+  // A money paper: Money in & out opens it, or Reports with Who did what.
+  // Reports alone no longer does: every account has Reports now, each
+  // reaching only its own work (see reportReach).
+  const allowed =
+    (await can(user.role, "view.finance")) || ((await can(user.role, "view.reports")) && (await can(user.role, "view.audit")))
   if (!allowed) return null
   await healOpeningStockBills()
 
@@ -240,6 +244,13 @@ export async function getBooksCheck(branchId?: string, businessDate?: string, ra
       })),
   ].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
   const imeiGaps = imeiRows.filter((row) => row.delta !== 0)
+  // Shelves whose stock moves do not add up to what they hold: stock changed
+  // with nobody saying why.
+  const ledger = await findLedgerGaps(prisma, shopId ? [shopId] : undefined)
+  const ledgerGaps = ledger.unexplained.map((row) => {
+    const shelf = stock.find((item) => item.productId === row.productId && item.branchId === row.branchId)
+    return { ...row, product: shelf?.product.name ?? "Item", shop: shelf?.branch.code ?? "" }
+  })
 
   // Sales each staff member made in the period: their value and what has been
   // paid on them so far. Money by the day it arrived is Total payments
@@ -277,6 +288,20 @@ export async function getBooksCheck(branchId?: string, businessDate?: string, ra
         ? "Open Home IMEI vs shop count. Count the shelf. Use Stock count if numbers must change."
         : null,
       href: "/dashboard#imei-check",
+    },
+    {
+      ok: ledgerGaps.length === 0,
+      label: "Every stock change has a reason",
+      detail: ledgerGaps.length
+        ? `${ledgerGaps.length} item${ledgerGaps.length === 1 ? "" : "s"} hold a different number from what their stock moves add up to.`
+        : "Every shelf equals what was received, sold, moved and returned.",
+      fix: ledgerGaps.length
+        ? `Open the item's history to see the last move. ${ledgerGaps
+            .slice(0, 3)
+            .map((row) => `${row.product} (${row.shop}): shelf ${row.shelf}, moves ${row.ledger}`)
+            .join("; ")}. Count the shelf, then use Stock count so the difference is written down.`
+        : null,
+      href: ledgerGaps[0] ? `/products/activity/${ledgerGaps[0].productId}` : "/inventory",
     },
     {
       ok: parked.sitting === 0 && parked.vanished === 0,

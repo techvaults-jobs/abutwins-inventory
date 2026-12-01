@@ -4,6 +4,8 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { deleteProduct, reduceInventoryStock, updateProduct } from "@/app/actions/catalog"
 import { ActionForm } from "@/components/action-form"
+import { ExpiryToggle } from "@/components/expiry-toggle"
+import { ProductPacks } from "./product-packs"
 import {
   Dialog,
   DialogContent,
@@ -193,6 +195,9 @@ export function ProductManageDialog({
                   Now: {trackingLabel(product.tracking)}. Pick Serial number for tablets and laptops that have no IMEI.
                 </p>
               )}
+              <div className="mt-2">
+                <ExpiryToggle key={`${product.id}-${tracking}`} defaultChecked={Boolean(product.tracksExpiry)} disabled={tracking !== "NONE"} />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -261,6 +266,8 @@ export function ProductManageDialog({
             </div>
           </ActionForm>
         ) : null}
+
+        {tab === "edit" ? <ProductPacks productId={product.id} tracking={product.tracking} packs={product.packs ?? []} /> : null}
 
         {tab === "move" && tracked ? (
           <div className="space-y-3 pt-2">
@@ -365,11 +372,21 @@ export function ProductManageDialog({
                 </div>
               )}
               <div>
+                <label htmlFor="reduce-what" className="text-xs font-medium text-muted-foreground">What happened</label>
+                <Select id="reduce-what" name="what" required defaultValue="" className="mt-1">
+                  <option value="" disabled>Pick one</option>
+                  <option value="DAMAGED">Damaged</option>
+                  <option value="LOST">Lost or stolen</option>
+                  <option value="EXPIRED">Expired</option>
+                  <option value="COUNT">Count correction (the number was wrong)</option>
+                </Select>
+              </div>
+              <div>
                 <label className="text-xs font-medium text-muted-foreground">Why</label>
                 <Input
                   name="reason"
                   required
-                  placeholder="Damaged screen, lost unit, or count correction"
+                  placeholder="Cracked screen in transit, missing after stock count…"
                   className="mt-1"
                 />
               </div>

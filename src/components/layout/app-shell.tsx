@@ -36,8 +36,10 @@ export function AppShell({
   shops = null,
   user,
   allowedHrefs,
+  company,
   children,
 }: {
+  company?: string
   title: string
   unread?: number
   badges?: Record<string, number>
@@ -60,7 +62,7 @@ export function AppShell({
       <div className="min-h-screen bg-background">
         <AccessGate allowedHrefs={allowedHrefs} fallback={allowedHrefs[0] || "/login"} />
         <PasswordGate mustChange={Boolean(user.mustChangePassword)} />
-        <Sidebar allowedHrefs={allowedHrefs} badges={badges} />
+        <Sidebar allowedHrefs={allowedHrefs} badges={badges} company={company} user={user} />
         <div className={cn("transition-[padding] duration-200", desktopSidebar ? "lg:pl-[264px]" : "lg:pl-0")}>
           <Header title={title} unread={unread} user={user} shops={shops} />
           <div className="mx-auto w-full max-w-[1600px] px-4 md:px-6">

@@ -31,6 +31,19 @@ import { groupOwedHouses, type OwedHouse } from "@/lib/purchase-money"
 import { ShopSalesDetail, type ShopSaleLine } from "./shop-sales-detail"
 import { CategoryReportView } from "./category-report-view"
 import type { CategoryReport } from "@/lib/category-report"
+import type { ReportReach } from "@/lib/report-reach"
+
+const FULL_REACH: ReportReach = {
+  mine: false,
+  stock: true,
+  expenses: true,
+  customers: true,
+  suppliers: true,
+  purchases: true,
+  swaps: true,
+  finance: true,
+  books: true,
+}
 
 type RawSale = {
   id: string
@@ -139,6 +152,8 @@ export function ReportsClientView({
   from,
   date,
   stockSince,
+  showBillValues = false,
+  reach = FULL_REACH,
 }: {
   pack: ReportsPack
   sales: RawSale[]
@@ -160,6 +175,10 @@ export function ReportsClientView({
   date: string
   /** First day the stock ledger can answer "what was on the shelf then". */
   stockSince: string
+  /** What supplier bills came to, for Bought by category. See canSeeBillValues. */
+  showBillValues?: boolean
+  /** The sections this person's Reports reach. See reportReach. */
+  reach?: ReportReach
 }) {
   const router = useRouter()
   const [drilldown, setDrilldown] = useState<Drilldown | null>(null)
@@ -513,12 +532,16 @@ export function ReportsClientView({
           </div>
 
           <div className="-mx-1 flex w-full items-center gap-2 overflow-x-auto px-1 pb-1 sm:mx-0 sm:w-auto sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&>*]:shrink-0">
-            <Button asChild variant="ghost" size="sm">
-              <Link href="/audit/books">Check the books</Link>
-            </Button>
-            <Button asChild variant="ghost" size="sm">
-              <Link href="/finance">Money in &amp; out</Link>
-            </Button>
+            {reach.books ? (
+              <Button asChild variant="ghost" size="sm">
+                <Link href="/audit/books">Check the books</Link>
+              </Button>
+            ) : null}
+            {reach.finance ? (
+              <Button asChild variant="ghost" size="sm">
+                <Link href="/finance">Money in &amp; out</Link>
+              </Button>
+            ) : null}
             <ReportsPdfButton data={pack} />
             <PrintButton label="Print / Save PDF" />
             <ExportCsv
@@ -569,6 +592,7 @@ export function ReportsClientView({
             tone="success"
             onClick={() => setDrilldown("RECEIVED")}
           />
+          {reach.customers ? (
           <StatCard
             label="Customers still owe, in total"
             value={formatCurrency(pack.totals.owing)}
@@ -576,12 +600,16 @@ export function ReportsClientView({
             tone="warning"
             onClick={() => setDrilldown("DEBTORS")}
           />
+          ) : null}
+          {reach.suppliers ? (
           <StatCard
             label="Still owed to suppliers"
             value={formatCurrency(supplierOwed)}
             hint={`${owedHouses.length} house${owedHouses.length === 1 ? "" : "s"}`}
             onClick={() => setDrilldown("CREDITORS")}
           />
+          ) : null}
+          {reach.stock ? (
           <StatCard
             label={showCost ? "Stock at cost" : "Stock at sell price"}
             value={formatCurrency(pack.totals.stock)}
@@ -589,6 +617,7 @@ export function ReportsClientView({
             icon={<Package className="h-4 w-4" />}
             onClick={() => setDrilldown("STOCK")}
           />
+          ) : null}
         </StatGrid>
 
         {/* The comparison reads after the headline figures, not before them. */}
@@ -609,7 +638,8 @@ export function ReportsClientView({
             <p className="eyebrow">Movement</p>
             <p className="mt-1 text-sm font-semibold">{movement(pack.totals.revenue, pack.compare.revenue)}</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Payments received {movement(pack.totals.collected, pack.compare.collected)}. Expenses {movement(pack.totals.expenses, pack.compare.expenses)}.
+              Payments received {movement(pack.totals.collected, pack.compare.collected)}.
+              {reach.expenses ? ` Expenses ${movement(pack.totals.expenses, pack.compare.expenses)}.` : ""}
             </p>
           </div>
         </div>
@@ -627,6 +657,7 @@ export function ReportsClientView({
           </summary>
           <div className="motion-rise border-t border-border p-3 sm:p-4">
             <StatGrid className="xl:grid-cols-3">
+              {reach.expenses ? (
               <StatCard
                 label="Approved expenses"
                 value={formatCurrency(pack.totals.expenses)}
@@ -635,6 +666,8 @@ export function ReportsClientView({
                 tone="danger"
                 onClick={() => setDrilldown("EXPENSES")}
               />
+              ) : null}
+              {reach.stock ? (
               <StatCard
                 label={showCost ? "Opening stock" : "Opening stock at sell price"}
                 value={formatCurrency(openingValue)}
@@ -649,6 +682,8 @@ export function ReportsClientView({
                 tone={stillOpen.length ? "warning" : "success"}
                 onClick={() => setDrilldown("OPENING")}
               />
+              ) : null}
+              {reach.stock && reach.purchases ? (
               <StatCard
                 label="Bought after opening"
                 value={formatCurrency(boughtValue)}
@@ -656,11 +691,15 @@ export function ReportsClientView({
                 icon={<PackagePlus className="h-4 w-4" />}
                 onClick={() => setDrilldown("BOUGHT")}
               />
+              ) : null}
+              {reach.suppliers ? (
               <StatCard
                 label="They owe us"
                 value={formatCurrency(supplierCredit)}
                 hint={supplierCredit > 0 ? "After send-backs" : undefined}
               />
+              ) : null}
+              {reach.swaps ? (
               <StatCard
                 label="Swap Deal value"
                 value={formatCurrency(pack.totals.swaps)}
@@ -672,6 +711,7 @@ export function ReportsClientView({
                 tone={pack.waiting.swaps > 0 ? "warning" : undefined}
                 onClick={() => setDrilldown("SWAPS")}
               />
+              ) : null}
               <StatCard
                 label="Sales returns"
                 value={formatCurrency(pack.totals.salesReturns)}
@@ -823,6 +863,7 @@ export function ReportsClientView({
           ) : null}
         </TableShell>
 
+        {reach.customers ? (
         <div className="grid gap-4 xl:grid-cols-2">
           <TableShell
             caption={
@@ -872,7 +913,9 @@ export function ReportsClientView({
             ) : null}
           </TableShell>
         </div>
+        ) : null}
 
+        {reach.suppliers ? (
         <div className="grid gap-4 xl:grid-cols-2">
           <TableShell
             caption={
@@ -974,7 +1017,9 @@ export function ReportsClientView({
             ) : null}
           </TableShell>
         </div>
+        ) : null}
 
+        {reach.stock ? (
         <div className="grid gap-4 xl:grid-cols-2">
           <TableShell
             caption={
@@ -1027,12 +1072,15 @@ export function ReportsClientView({
             ) : null}
           </TableShell>
         </div>
+        ) : null}
       </div>
 
       <CategoryReportView
         report={categories}
         shopLines={shopLines}
         showCost={showCost}
+        showBillValues={showBillValues}
+        showBuys={reach.purchases}
         scope={pack.scope}
         periodLabel={pack.periodLabel}
         fileScope={fileScope}

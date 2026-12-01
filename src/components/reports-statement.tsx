@@ -1,5 +1,5 @@
 import type { ReportsPack } from "@/lib/reports-pack"
-import { reportsKpis, shopActuals } from "@/lib/reports-pack"
+import { reportShows, reportsKpis, shopActuals } from "@/lib/reports-pack"
 import { formatLagosStamp } from "@/lib/lagos-day"
 import { letterheadFromCompany } from "@/lib/letterhead"
 import { formatCurrency } from "@/lib/utils"
@@ -8,6 +8,7 @@ import { groupOwedHouses } from "@/lib/purchase-money"
 
 export function ReportsStatement({ data }: { data: ReportsPack }) {
   const kpis = reportsKpis(data)
+  const shows = reportShows(data)
   const brand = letterheadFromCompany(data.company)
 
   return (
@@ -92,6 +93,7 @@ export function ReportsStatement({ data }: { data: ReportsPack }) {
       </div>
 
       <div className="grid border-t border-slate-200 md:grid-cols-2">
+        {shows.customers ? (
         <div className="border-b border-slate-200 px-6 py-4 md:border-b-0 md:border-r">
           <h3 className="text-sm font-semibold">Customers who still owe us</h3>
           <table className="mt-2 w-full text-[11px]">
@@ -108,6 +110,9 @@ export function ReportsStatement({ data }: { data: ReportsPack }) {
             </tbody>
           </table>
         </div>
+        ) : null}
+        {shows.suppliers ? (
+        <>
         <div className="px-6 py-4">
           <h3 className="text-sm font-semibold">Still owed to suppliers</h3>
           <table className="mt-2 w-full text-[11px]">
@@ -150,8 +155,11 @@ export function ReportsStatement({ data }: { data: ReportsPack }) {
             </tbody>
           </table>
         </div>
+        </>
+        ) : null}
       </div>
 
+      {shows.stock ? (
       <div className="border-t border-slate-200 px-6 py-4">
         <h3 className="text-sm font-semibold">Inventory Threshold Alerts</h3>
         <table className="mt-2 w-full text-[11px]">
@@ -176,6 +184,7 @@ export function ReportsStatement({ data }: { data: ReportsPack }) {
           </tbody>
         </table>
       </div>
+      ) : null}
 
       <DocumentPaperFooter brand={brand} extra="Software by Techvaults Limited · This paper does not change any sale." />
     </section>

@@ -15,7 +15,7 @@ import { OPENING_STOCK_ALL_SHOPS, OPENING_STOCK_SUPPLIER_NAME, OPENING_STOCK_SUP
 import { formatCurrency } from "@/lib/utils"
 
 type Shop = { id: string; name: string; code: string }
-type Supplier = { id: string; name: string; phone?: string | null; city: string | null; country: string | null }
+type Supplier = { id: string; name: string; phone?: string | null; city: string | null; country: string | null; kind?: string }
 
 const OPENING_PHASES = [
   "Opening your Excel file",
@@ -54,8 +54,9 @@ export function OpeningStockCard({ shops, suppliers }: { shops: Shop[]; supplier
       shops.find((shop) => shop.id === branchId)?.code ||
       "this shop"
 
+  // Opening stock is never from a neighbouring shop; the server refuses it.
   const otherSuppliers = suppliers.filter(
-    (row) => row.name.trim().toLowerCase() !== OPENING_STOCK_SUPPLIER_NAME.toLowerCase()
+    (row) => row.name.trim().toLowerCase() !== OPENING_STOCK_SUPPLIER_NAME.toLowerCase() && row.kind !== "NEIGHBOR"
   )
 
   return (

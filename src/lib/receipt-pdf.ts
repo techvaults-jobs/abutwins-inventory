@@ -41,6 +41,8 @@ export type ReceiptData = {
   soldAt: string
   items: ReceiptLine[]
   total: number
+  /** Money taken off the whole order, at the till or agreed later. */
+  discount?: number
   paid: number
   /** Part of what was paid that came off the buyer's credit note. */
   creditNoteUsed?: number
@@ -145,6 +147,12 @@ export function drawReceipt(doc: jsPDF, data: ReceiptData, mark?: string) {
 
   const due = Math.max(0, data.total - data.paid)
   const rows: Array<[string, string, boolean]> = [
+    ...((data.discount ?? 0) > 0
+      ? ([
+          ["Subtotal", naira(data.total + (data.discount ?? 0)), false],
+          ["Discount", `-${naira(data.discount ?? 0)}`, false],
+        ] as Array<[string, string, boolean]>)
+      : []),
     ["Total", naira(data.total), true],
     ...((data.creditNoteUsed ?? 0) > 0
       ? ([

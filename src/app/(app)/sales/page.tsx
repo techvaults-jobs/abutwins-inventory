@@ -1,10 +1,11 @@
 import { ReceiptBatchButton } from "@/components/receipt-batch-button"
 import { productSpecLine } from "@/lib/product-specs"
 import Link from "next/link"
-import { getSales } from "@/app/actions/sales"
-import { PageHeader } from "@/components/shared"
+import { getAwaitingPickup, getSales } from "@/app/actions/sales"
+import { PageHeader, SectionCard, ShopTag } from "@/components/shared"
+import { formatShopWhen } from "@/lib/lagos-day"
 import { Button } from "@/components/ui/button"
-import { money } from "@/lib/utils"
+import { formatCurrency, money } from "@/lib/utils"
 import { prisma } from "@/lib/prisma"
 import { returnedValueBySale } from "@/lib/returned-value"
 import { buildPaymentTrails, trailReferences } from "@/lib/payment-trail"
@@ -12,7 +13,7 @@ import { SalesList, type SaleRow } from "./sales-list"
 import { CachePageData } from "@/components/cache-page-data"
 
 export default async function SalesPage() {
-  const raw = await getSales()
+  const [raw, waiting] = await Promise.all([getSales(), getAwaitingPickup()])
   // Refunds and credit notes already finished against each sale, so the
   // figures show the real sales value and what is really still owed.
   const [returned, trails] = await Promise.all([
@@ -92,6 +93,31 @@ export default async function SalesPage() {
           </Button>
         }
       />
+      {waiting.length ? (
+        <SectionCard
+          title={`Waiting for pickup (${waiting.length})`}
+          description="Sold and off the shelf, still in the shop for the buyer. Open one and press Hand over when they come."
+          flush
+        >
+          <ul className="divide-y divide-border">
+            {waiting.map((row) => (
+              <li key={row.id}>
+                <Link href={`/sales/${row.id}`} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm hover:bg-muted">
+                  <span className="min-w-0">
+                    <span className="font-medium">{row.buyer}</span>
+                    <span className="text-muted-foreground"> · {row.phone} · {row.items}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                    <ShopTag>{row.shop}</ShopTag>
+                    {row.invoiceNumber} · sold {formatShopWhen(new Date(row.saleDate))}
+                    {row.owed > 0 ? <span className="font-semibold text-warning">{formatCurrency(row.owed)} owed</span> : <span className="font-semibold text-success">Paid</span>}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+      ) : null}
       <SalesList sales={sales} />
       <ReceiptBatchButton />
     </div>

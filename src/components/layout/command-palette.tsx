@@ -28,6 +28,7 @@ const QUICK_ACTIONS = [
   { title: "Log a return", href: "/returns/new" },
   { title: "Ask for a shop bill", href: "/expenses/new" },
   { title: "Start a transfer", href: "/transfers/new" },
+  { title: "Give to a dealer", href: "/dealers/new" },
   { title: "Move cash to bank", href: "/finance/deposit" },
 ]
 

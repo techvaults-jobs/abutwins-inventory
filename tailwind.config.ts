@@ -12,7 +12,9 @@ const config: Config = {
     },
     extend: {
       fontFamily: {
-        sans: ["var(--font-jakarta)", "system-ui", "sans-serif"],
+        // Each edition picks its own face in globals.css (--font-sans).
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
       colors: {
         border: "hsl(var(--border))",
@@ -49,6 +51,12 @@ const config: Config = {
           DEFAULT: "hsl(var(--brand))",
           foreground: "hsl(var(--brand-foreground))",
         },
+        // The edition's deep surface and its bright colours (see lib/edition).
+        shell: {
+          DEFAULT: "rgb(var(--shell) / <alpha-value>)",
+          accent: "rgb(var(--shell-accent) / <alpha-value>)",
+          label: "rgb(var(--shell-label) / <alpha-value>)",
+        },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
           foreground: "hsl(var(--secondary-foreground))",
@@ -79,6 +87,7 @@ const config: Config = {
           muted: "hsl(var(--sidebar-muted))",
           active: "hsl(var(--sidebar-active))",
           border: "hsl(var(--sidebar-border))",
+          strong: "hsl(var(--sidebar-strong))",
         },
       },
       /* The motion system: four speeds, three curves. Exits run faster than

@@ -9,6 +9,7 @@
  *   npx tsx scripts/heal-imei-shelf.ts --apply    # write the fixes
  */
 import { PrismaClient } from "@prisma/client"
+import { setStock } from "../src/lib/concurrency"
 
 const prisma = new PrismaClient()
 const APPLY = process.argv.includes("--apply")
@@ -79,11 +80,16 @@ async function main() {
 
   for (const fix of fixes) {
     const [productId, branchId] = fix.key.split(":")
-    await prisma.inventory.upsert({
-      where: { productId_branchId: { productId, branchId } },
-      update: { quantity: fix.after, lastStockCheck: new Date() },
-      create: { productId, branchId, quantity: fix.after, lastStockCheck: new Date() },
-    })
+    // Through setStock, so the correction leaves a ledger line saying why.
+    await prisma.$transaction((tx) =>
+      setStock(tx, {
+        productId,
+        branchId,
+        quantity: fix.after,
+        lastStockCheck: true,
+        move: { kind: "HAND_CORRECTION", reference: "Shelf matched to In-shop phone records" },
+      })
+    )
   }
 
   console.log(`\nDone. ${fixes.length} shelf lines now match In-shop IMEI counts.`)

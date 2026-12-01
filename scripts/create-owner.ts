@@ -11,7 +11,8 @@
  *
  * Roles: SUPER_ADMIN, CEO, AUDITOR, ACCOUNTANT, BRANCH_MANAGER, VAULT_MANAGER,
  * STOCK_UPLOADER, CASHIER, SALES_EXECUTIVE, ENGINEER.
- * Add --branch IWO (or BOD / CHL) to tie the login to one shop.
+ * Add --branch IWO (or BOD / CHL) to tie the login to one shop. On a
+ * StockVaults database, use the short code of a shop the company opened.
  */
 import { PrismaClient, type UserRole } from "@prisma/client"
 import * as bcrypt from "bcryptjs"
@@ -40,7 +41,14 @@ async function main() {
   let branchId: string | null = null
   if (branchCode) {
     const branch = await prisma.branch.findUnique({ where: { code: branchCode.toUpperCase() } })
-    if (!branch) throw new Error(`No shop with code ${branchCode}. Known codes are IWO, BOD and CHL.`)
+    if (!branch) {
+      const codes = (await prisma.branch.findMany({ where: { isActive: true }, select: { code: true }, orderBy: { code: "asc" } })).map((b) => b.code)
+      throw new Error(
+        codes.length
+          ? `No shop with code ${branchCode}. Known codes are ${codes.join(", ")}.`
+          : `No shop with code ${branchCode}, and no shop is open yet. Leave out --branch for the owner, then open shops on Shops.`
+      )
+    }
     branchId = branch.id
   }
 

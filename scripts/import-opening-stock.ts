@@ -16,6 +16,7 @@
  *   npx tsx scripts/import-opening-stock.ts --file "path.xlsx" --shop IWO --apply
  */
 import { PrismaClient } from "@prisma/client"
+import { returnStock, setStock } from "../src/lib/concurrency"
 import XLSX from "xlsx"
 import { planOpeningStock, type OpeningProductDraft } from "../src/lib/opening-stock"
 
@@ -184,12 +185,12 @@ async function main() {
     phones += 1
   }
 
+  // Through the ledger helpers, so every opening shelf is explained by a line.
+  const opening = { kind: "OPENING" as const, reference: invoiceNumber, userId: uploader.id }
   for (const [productId, count] of perProduct) {
-    await prisma.inventory.upsert({
-      where: { productId_branchId: { productId, branchId: shop.id } },
-      update: { quantity: { increment: count } },
-      create: { productId, branchId: shop.id, quantity: count },
-    })
+    await prisma.$transaction((tx) =>
+      returnStock(tx, { productId, branchId: shop.id, quantity: count, move: opening })
+    )
   }
 
   // Piece counts: the sheet is the truth for these, so the shelf is set, not added to.
@@ -202,11 +203,9 @@ async function main() {
     pieceLines += 1
   }
   for (const [productId, quantity] of perPieceProduct) {
-    await prisma.inventory.upsert({
-      where: { productId_branchId: { productId, branchId: shop.id } },
-      update: { quantity, lastStockCheck: stamp },
-      create: { productId, branchId: shop.id, quantity },
-    })
+    await prisma.$transaction((tx) =>
+      setStock(tx, { productId, branchId: shop.id, quantity, lastStockCheck: true, move: opening })
+    )
   }
 
   // One bill line per item, so Goods from supplier reconciles against the shelf.

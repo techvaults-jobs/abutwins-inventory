@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "npm run deploy:start",
     "lint": "eslint .",
     "setup": "prisma generate && prisma db push && prisma db seed",
     "db:generate": "prisma generate",
@@ -16,6 +16,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed-users": "tsx prisma/seed-users.ts",
     "db:seed-demo": "tsx prisma/seed-demo-ibadan.ts",
+    "db:seed-lagos-demo": "SEED_DEMO_DATA=true tsx prisma/seed-demo.ts",
     "check:concurrency": "tsx scripts/check-concurrency.ts",
     "check:day-closes": "tsx scripts/check-day-closes.ts",
     "check:branches": "tsx scripts/check-branch-isolation.ts",
@@ -28,7 +29,13 @@
     "check:totals": "tsx scripts/check-totals.ts",
     "check:money-in": "tsx scripts/check-money-in.ts",
     "check:actions": "tsx scripts/check-server-actions.ts",
-    "check:all": "npm run check:actions && npm run check:concurrency && npm run check:branches && npm run check:day-closes && npm run check:payables && npm run check:uploads && npm run check:totals && npm run check:money-in",
+    "check:branding": "tsx scripts/check-branding.ts",
+    "check:dealers": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-dealers.ts",
+    "check:pickup": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-pickup.ts",
+    "check:transfer-reserve": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-transfer-reserve.ts",
+    "check:write-off": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-write-off.ts",
+    "check:flows": "npm run check:dealers && npm run check:pickup && npm run check:transfer-reserve && npm run check:write-off && npm run check:totals",
+    "check:all": "npm run check:actions && npm run check:concurrency && npm run check:branches && npm run check:day-closes && npm run check:payables && npm run check:uploads && npm run check:totals && npm run check:money-in && npm run check:branding && npm run check:batches && npm run check:packs",
     "deploy:build": "node scripts/use-postgres-schema.mjs && prisma generate && next build",
     "deploy:start": "node scripts/use-postgres-schema.mjs && prisma generate && tsx scripts/heal-day-closes.ts && prisma db push --accept-data-loss && tsx prisma/seed-users.ts && next start",
     "data:purge-demo": "tsx scripts/purge-demo-data.ts",
@@ -36,7 +43,9 @@
     "staff:seed": "tsx scripts/create-staff.ts",
     "staff:local": "tsx scripts/seed-local-logins.ts",
     "stock:opening": "tsx scripts/import-opening-stock.ts",
-    "stock:heal-imei": "tsx scripts/heal-imei-shelf.ts"
+    "stock:heal-imei": "tsx scripts/heal-imei-shelf.ts",
+    "check:batches": "tsx scripts/check-batches.ts",
+    "check:packs": "tsx scripts/check-packs.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

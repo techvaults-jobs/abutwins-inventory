@@ -70,3 +70,17 @@ jobs:
 
       - name: Money, stock and shop checks
         run: npm run check:all
+
+      # The real server actions, end to end, on a made-up Lagos dealer in a
+      # second throwaway database: goods given to dealers, collect later,
+      # pieces held for transfers, write-offs, then the books audited.
+      - name: Stock and money flows
+        env:
+          DATABASE_URL: postgresql://ci:ci-throwaway@localhost:5432/flows
+          NEXT_PUBLIC_EDITION: stockvaults
+        run: |
+          PGPASSWORD=ci-throwaway psql -h localhost -U ci -d shop -c "CREATE DATABASE flows"
+          npx prisma db push --skip-generate
+          SEED_DEMO_USERS=true npx tsx prisma/seed-users.ts
+          SEED_DEMO_DATA=true npx tsx prisma/seed-demo.ts
+          npm run check:flows

@@ -1,52 +1,12 @@
 import { PrismaClient, type UserRole } from "@prisma/client"
 import * as bcrypt from "bcryptjs"
+import { edition } from "../src/lib/edition"
+import { seedPlan } from "./seed-plan"
 
 const prisma = new PrismaClient()
 
-const BRANCHES = [
-  {
-    name: "Iwo Road, Ibadan",
-    code: "IWO",
-    address: "Iwo Road, Ibadan, Oyo State",
-    phone: "07062454854",
-    email: "iwo@abutwins.com",
-    isHq: true,
-  },
-  {
-    name: "Bodija, Ibadan",
-    code: "BOD",
-    address: "Bodija, Ibadan, Oyo State",
-    phone: "07062454854",
-    email: "bodija@abutwins.com",
-    isHq: false,
-  },
-  {
-    name: "Challenge, Ibadan",
-    code: "CHL",
-    address: "Challenge, Ibadan, Oyo State",
-    phone: "07062454854",
-    email: "challenge@abutwins.com",
-    isHq: false,
-  },
-] as const
-
-const SETTINGS = [
-  { key: "company.name", value: "Abu Twins", description: "Legal trading name printed on invoices" },
-  { key: "company.product", value: "Abu Twins Softskills", description: "Line under the name on invoices" },
-  { key: "company.phone", value: "07062454854", description: "Phone on invoices" },
-  { key: "company.address", value: "Iwo Road, Ibadan, Oyo State", description: "Address on invoices" },
-  { key: "company.email", value: "hello@abutwins.com", description: "Email on invoices" },
-  { key: "company.logo", value: "", description: "Logo printed on invoices" },
-  { key: "company.footer", value: "Thank you for buying from Abu Twins", description: "Thank-you line at the bottom of invoices" },
-  { key: "company.currency", value: "NGN", description: "Default currency" },
-  { key: "sales.allow_below_minimum", value: "false", description: "Require approval below min price" },
-  {
-    key: "incoming.dual_control",
-    value: "true",
-    description: "Second person must say yes before received goods become sellable",
-  },
-  { key: "inventory.low_stock_threshold", value: "3", description: "Default low stock" },
-] as const
+// Abu Twins' shops and company details, or none for a StockVaults company.
+const { branches: BRANCHES, settings: SETTINGS } = seedPlan(edition)
 
 type SeedUser = {
   email: string
@@ -85,8 +45,8 @@ const SEED_DEMO_USERS = process.env.SEED_DEMO_USERS === "true"
 async function main() {
   console.log(
     SEED_DEMO_USERS
-      ? "Seeding Ibadan shops, settings and the demo role logins..."
-      : "Seeding Ibadan shops, settings and role permissions..."
+      ? `Seeding ${edition.shortName} shops, settings and the demo role logins...`
+      : `Seeding ${edition.shortName} shops, settings and role permissions...`
   )
 
   const branches = new Map<string, string>()
@@ -113,8 +73,15 @@ async function main() {
   }
 
   for (const user of SEED_DEMO_USERS ? USERS : []) {
-    const email = user.email.toLowerCase()
+    // .test is reserved and never a real mailbox, so a StockVaults demo login
+    // cannot be mistaken for an Abu Twins one.
+    const email = (edition.id === "abutwins" ? user.email : user.email.replace(/@abutwins\.com$/, "@stockvaults.test")).toLowerCase()
     const branchId = user.branchCode ? branches.get(user.branchCode) ?? null : null
+    // A shop login is only made where its shop exists, never left with no shop.
+    if (user.branchCode && !branchId) {
+      console.log(`skipped ${email}: no ${user.branchCode} shop in this edition`)
+      continue
+    }
     const existing = await prisma.user.findUnique({ where: { email } })
     if (existing) {
       await prisma.user.update({

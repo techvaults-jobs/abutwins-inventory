@@ -99,7 +99,7 @@ export function BooksStatement({ data }: { data: BooksCheck }) {
             <h3 className="text-sm font-semibold">Comparative Performance Analysis</h3>
             <p className="text-[11px] text-slate-500">Performance variance against {compared}.</p>
           </div>
-          <p className="text-[10px] uppercase tracking-[0.16em] text-[#001BCE]">Executive Audit Pack</p>
+          <p className="text-[10px] uppercase tracking-[0.16em] text-shell">Executive Audit Pack</p>
         </div>
         <table className="w-full text-[12px]">
           <thead>

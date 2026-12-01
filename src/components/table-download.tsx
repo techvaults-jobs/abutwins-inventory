@@ -31,3 +31,8 @@ export function TableDownload({
     </div>
   )
 }
+
+/** The same buttons for rows a server page has already built (statements). */
+export function RowsDownload({ filename, rows }: { filename: string; rows: Array<Array<string | number>> }) {
+  return <TableDownload filename={filename} rows={() => rows} />
+}

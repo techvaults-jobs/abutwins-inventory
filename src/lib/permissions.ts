@@ -19,6 +19,7 @@ export const VIEW_PERMS = [
   { key: "view.customers", label: "Customers & money owed", href: "/customers" },
   { key: "view.suppliers", label: "Suppliers", href: "/suppliers" },
   { key: "view.transfers", label: "Shop to shop", href: "/transfers" },
+  { key: "view.dealers", label: "Given to dealers", href: "/dealers" },
   { key: "view.returns", label: "Returns", href: "/returns" },
   { key: "view.swaps", label: "Swap Deal", href: "/swaps" },
   { key: "view.repairs", label: "Repairs", href: "/repairs" },
@@ -45,6 +46,7 @@ export const ACTION_PERMS = [
   { key: "action.intake", label: "Put one phone on the shelf" },
   { key: "action.incoming", label: "Book goods on the way" },
   { key: "action.transfer", label: "Send and receive shop to shop" },
+  { key: "action.dealer", label: "Give stock to another dealer, take it back, and bill them" },
   { key: "action.return", label: "Take a return" },
   { key: "action.swap", label: "Record a Swap Deal" },
   { key: "action.repair", label: "Open and move a repair" },
@@ -105,6 +107,7 @@ export const ACCOUNTANT_KEYS = V(
   "view.suppliers",
   "view.purchases",
   "view.products",
+  "view.dealers",
   "view.imei",
   "view.inventory",
   "view.finance",
@@ -132,29 +135,29 @@ const DEFAULTS: Record<UserRole, string[]> = {
     "view.dashboard", "view.owner", "view.products", "view.uploads", "view.imei", "view.inventory", "view.incoming", "view.sales", "view.pos",
     "view.purchases", "view.customers", "view.suppliers", "view.transfers", "view.returns",
     "view.swaps", "view.repairs", "view.reconciliation", "view.finance", "view.expenses",
-    "view.approvals", "view.staff", "view.reports", "view.notifications",
-    "action.sell", "action.upload", "action.intake", "action.incoming", "action.transfer",
+    "view.approvals", "view.staff", "view.reports", "view.notifications", "view.dealers",
+    "action.sell", "action.upload", "action.intake", "action.incoming", "action.transfer", "action.dealer",
     "action.return", "action.swap", "action.repair", "action.recon", "action.approve", "action.finance", "action.deposit", "action.staff", "action.add_item"
   ),
   VAULT_MANAGER: V(
     "view.dashboard", "view.products", "view.uploads", "view.imei", "view.inventory", "view.incoming", "view.purchases",
-    "view.suppliers", "view.transfers", "view.notifications",
+    "view.suppliers", "view.transfers", "view.reports", "view.notifications",
     "action.upload", "action.intake", "action.incoming", "action.transfer"
   ),
   STOCK_UPLOADER: V(
-    "view.dashboard", "view.uploads", "view.products", "view.imei", "view.inventory", "view.purchases", "view.notifications",
+    "view.dashboard", "view.uploads", "view.products", "view.imei", "view.inventory", "view.purchases", "view.reports", "view.notifications",
     "action.upload", "action.intake", "action.catalog", "action.all_branches"
   ),
   CASHIER: V(
-    "view.dashboard", "view.pos", "view.sales", "view.customers", "view.expenses", "view.finance", "view.returns", "view.notifications",
+    "view.dashboard", "view.pos", "view.sales", "view.customers", "view.expenses", "view.finance", "view.returns", "view.reports", "view.notifications",
     "action.sell", "action.return", "action.finance"
   ),
   SALES_EXECUTIVE: V(
-    "view.dashboard", "view.pos", "view.sales", "view.customers", "view.products", "view.expenses", "view.finance", "view.returns", "view.notifications",
+    "view.dashboard", "view.pos", "view.sales", "view.customers", "view.products", "view.expenses", "view.finance", "view.returns", "view.reports", "view.notifications",
     "action.sell", "action.return", "action.finance"
   ),
   ENGINEER: V(
-    "view.dashboard", "view.imei", "view.repairs", "view.returns", "view.customers", "view.notifications",
+    "view.dashboard", "view.imei", "view.repairs", "view.returns", "view.customers", "view.reports", "view.notifications",
     "action.repair", "action.return"
   ),
 }
@@ -200,6 +203,14 @@ export const ensureRolePermissions = cache(async () => {
       permKey: { in: ["view.returns", "action.return"] },
       allowed: false,
     },
+    data: { allowed: true },
+  })
+
+  // Reports for everyone. The client asked for Reports to be open to every
+  // account, each reaching only as far as that person may (see reportReach):
+  // their shop, their own work at the till, and the sections whose pages they open.
+  await prisma.rolePermission.updateMany({
+    where: { permKey: "view.reports", allowed: false },
     data: { allowed: true },
   })
 

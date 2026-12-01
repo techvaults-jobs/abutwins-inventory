@@ -8,12 +8,13 @@ import { CancelRecordCard } from "@/components/cancel-record-card"
 import { ActionForm } from "@/components/action-form"
 import { StatusBadge } from "@/components/shared"
 import { DataTable, type DataColumn } from "@/components/data-table"
+import { DayRangeFilter } from "@/components/day-range-filter"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { WorkflowSteps } from "@/components/workflow-steps"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { formatShopWhen } from "@/lib/lagos-day"
+import { formatShopWhen, matchesDayRange } from "@/lib/lagos-day"
 import { statusLabel } from "@/lib/status"
 import { formatCurrency } from "@/lib/utils"
 import { useUrlFilter } from "@/lib/use-url-filter"
@@ -48,18 +49,24 @@ export function RepairsList({
 }) {
   const [status, setStatus] = useUrlFilter(initialStatus, REPAIR_FILTERS)
 
+  const [range, setRange] = useState({ from: "", to: "" })
+  // The period picks jobs by when they were finished (or booked in).
+  const inRange = useMemo(
+    () => rows.filter((row) => matchesDayRange(row.completedAt ?? row.createdAt, range.from, range.to)),
+    [rows, range]
+  )
   const filtered = useMemo(
-    () => rows.filter((row) => (status === "all" ? true : row.status === status)),
-    [rows, status]
+    () => inRange.filter((row) => (status === "all" ? true : row.status === status)),
+    [inRange, status]
   )
 
   const counts = useMemo(() => {
-    const byStatus: Record<string, number> = { all: rows.length }
-    for (const row of rows) {
+    const byStatus: Record<string, number> = { all: inRange.length }
+    for (const row of inRange) {
       byStatus[row.status] = (byStatus[row.status] ?? 0) + 1
     }
     return byStatus
-  }, [rows])
+  }, [inRange])
 
   const [open, setOpen] = useState<RepairRow | null>(null)
   const whenOf = (row: RepairRow) => row.completedAt ?? row.createdAt
@@ -111,7 +118,8 @@ export function RepairsList({
         columns={columns}
         rowKey={(row) => row.id}
         noun="repairs"
-        filterKey={status}
+        filterKey={`${status}|${range.from}|${range.to}`}
+        filters={<DayRangeFilter label="When" from={range.from} to={range.to} onChange={setRange} />}
         onRowClick={setOpen}
         searchText={(row) => [row.repairNumber, row.imei.imei1, row.imei.product.name, row.imei.product.specs, row.issue, row.customer?.name].filter(Boolean).join(" ")}
         searchPlaceholder="Search repair, IMEI, phone, issue or owner"

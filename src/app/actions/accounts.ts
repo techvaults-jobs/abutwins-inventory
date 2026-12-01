@@ -10,7 +10,8 @@ import { viewBranchFilter } from "@/lib/branch-scope"
 import { writeAudit } from "@/lib/audit"
 import { customersOwing } from "@/lib/owed"
 import { money } from "@/lib/utils"
-import { openingStockPurchaseWhere, payablePurchaseWhere, SUPPLIER_PAYMENT_NOTE } from "@/lib/purchase-money"
+import { openingStockPurchaseWhere, payablePurchaseWhere, purchaseBalance, SUPPLIER_PAYMENT_NOTE } from "@/lib/purchase-money"
+import { listAdjustments } from "@/lib/books-data"
 import { dueAfterReturns, returnedValueBySale } from "@/lib/returned-value"
 import { getFinance, getProfitData } from "@/app/actions/finance"
 import {
@@ -38,6 +39,9 @@ import {
  */
 
 const CLOSE_PREFIX = "accounts.close."
+
+/** A day before any shop record, for "from the start" windows. */
+const BOOKS_START = "2020-01-01"
 
 type Viewer = Awaited<ReturnType<typeof requireUser>>
 
@@ -76,9 +80,10 @@ export type SheetLine = {
 async function stockAtCost(branchId: string | null) {
   const rows = await prisma.inventory.findMany({
     where: { quantity: { gt: 0 }, ...(branchId ? { branchId } : {}) },
-    select: { quantity: true, product: { select: { costPrice: true, category: { select: { name: true } } } } },
+    select: { quantity: true, branchId: true, product: { select: { costPrice: true, category: { select: { name: true } } } } },
   })
   const byCategory = new Map<string, number>()
+  const byShop = new Map<string, number>()
   let total = 0
   let pieces = 0
   for (const row of rows) {
@@ -86,10 +91,12 @@ async function stockAtCost(branchId: string | null) {
     total += value
     pieces += row.quantity
     byCategory.set(row.product.category.name, (byCategory.get(row.product.category.name) ?? 0) + value)
+    byShop.set(row.branchId, (byShop.get(row.branchId) ?? 0) + value)
   }
   return {
     total,
     pieces,
+    byShop,
     byCategory: [...byCategory.entries()].map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount),
   }
 }
@@ -135,10 +142,208 @@ async function countDifferences(branchId: string | null, window?: { from: string
   return { found, lost, net: found - lost }
 }
 
-async function buildBalanceSheet(user: Viewer) {
+/** Everything after the chosen day: its end, in West Africa Time. */
+function afterDay(day: string) {
+  return watBounds(day).end
+}
+
+/**
+ * Stock on the shelf at the end of a past day: today's shelf, with every move
+ * since put back. Valued at each item's cost today, like the shelf itself.
+ */
+async function stockMovedSince(branchId: string | null, day: string) {
+  const rows = await prisma.stockMovement.findMany({
+    where: { businessDate: { gt: day }, ...(branchId ? { branchId } : {}) },
+    select: { quantity: true, branchId: true, product: { select: { costPrice: true, category: { select: { name: true } } } } },
+  })
+  const byCategory = new Map<string, number>()
+  const byShop = new Map<string, number>()
+  let value = 0
+  let pieces = 0
+  for (const row of rows) {
+    const amount = row.quantity * money(row.product.costPrice)
+    value += amount
+    pieces += row.quantity
+    byCategory.set(row.product.category.name, (byCategory.get(row.product.category.name) ?? 0) + amount)
+    byShop.set(row.branchId, (byShop.get(row.branchId) ?? 0) + amount)
+  }
+  return { value, pieces, byCategory, byShop }
+}
+
+export type ShopTransferLine = { shopId: string; shop: string; received: number; sent: number; net: number; onRoad: number }
+
+/**
+ * Stock moved from shop to shop, at each item's cost today (the same price
+ * the shelf is valued at), up to the end of the day picked.
+ *
+ * A transfer moves value only once the receiving shop accepts it: then the
+ * sending shop's stock goes down and the receiving shop's goes up by the
+ * same amount. A transfer still waiting, or rejected, moves nothing. Read
+ * from the shelf moves themselves, so it can never disagree with the stock.
+ *
+ * Older transfers took stock off the sending shelf when sent; until the other
+ * shop accepted, those goods were on the road. They still belong to the
+ * sending shop, so they are kept on its sheet as "on the road", never lost.
+ */
+async function transfersBetweenShops(
+  branchId: string | null,
+  shops: Array<{ id: string; name: string }>,
+  asOf?: string
+) {
+  const moves = await prisma.stockMovement.findMany({
+    where: { kind: { in: ["TRANSFER_IN", "TRANSFER_OUT"] }, ...(asOf ? { businessDate: { lte: asOf } } : {}) },
+    select: { quantity: true, branchId: true, reference: true, product: { select: { costPrice: true } } },
+  })
+  const refs = [...new Set(moves.map((row) => row.reference).filter((ref): ref is string => Boolean(ref)))]
+  const transfers = refs.length
+    ? await prisma.stockTransfer.findMany({
+        where: { transferNumber: { in: refs } },
+        select: { transferNumber: true, fromBranchId: true, toBranchId: true },
+      })
+    : []
+  const byNumber = new Map(transfers.map((row) => [row.transferNumber, row]))
+
+  // Value that moved on each transfer at each shop: minus off a shelf, plus onto one.
+  const perTransfer = new Map<string, Map<string, number>>()
+  const loose = new Map<string, { in: number; out: number }>()
+  for (const row of moves) {
+    const value = row.quantity * money(row.product.costPrice)
+    if (row.reference && byNumber.has(row.reference)) {
+      const at = perTransfer.get(row.reference) ?? new Map<string, number>()
+      at.set(row.branchId, (at.get(row.branchId) ?? 0) + value)
+      perTransfer.set(row.reference, at)
+    } else {
+      const shop = loose.get(row.branchId) ?? { in: 0, out: 0 }
+      if (value >= 0) shop.in += value
+      else shop.out += -value
+      loose.set(row.branchId, shop)
+    }
+  }
+
+  const tally = new Map<string, { received: number; sent: number; onRoad: number }>()
+  const of = (id: string) => {
+    const row = tally.get(id) ?? { received: 0, sent: 0, onRoad: 0 }
+    tally.set(id, row)
+    return row
+  }
+  let count = 0
+  for (const [ref, at] of perTransfer) {
+    const transfer = byNumber.get(ref)!
+    const landed = at.get(transfer.toBranchId) ?? 0
+    const left = -(at.get(transfer.fromBranchId) ?? 0)
+    if (Math.abs(landed) < 0.5 && Math.abs(left) < 0.5) continue
+    count += 1
+    const onRoad = Math.max(0, left - Math.max(0, landed))
+    of(transfer.toBranchId).received += landed
+    of(transfer.fromBranchId).sent += left - onRoad
+    of(transfer.fromBranchId).onRoad += onRoad
+  }
+  for (const [shopId, row] of loose) {
+    of(shopId).received += row.in
+    of(shopId).sent += row.out
+  }
+
+  const name = new Map(shops.map((shop) => [shop.id, shop.name]))
+  const byShop: ShopTransferLine[] = [...tally.entries()]
+    .filter(([shopId]) => !branchId || shopId === branchId)
+    .map(([shopId, row]) => ({ shopId, shop: name.get(shopId) ?? "Closed shop", ...row, net: row.received - row.sent }))
+    .filter((row) => Math.abs(row.received) >= 1 || Math.abs(row.sent) >= 1 || row.onRoad >= 1)
+    .sort((a, b) => a.shop.localeCompare(b.shop))
+  const received = byShop.reduce((sum, row) => sum + row.received, 0)
+  const sent = byShop.reduce((sum, row) => sum + row.sent, 0)
+  const onRoad = byShop.reduce((sum, row) => sum + row.onRoad, 0)
+  return { received, sent, net: received - sent, onRoad, byShop, count }
+}
+
+/**
+ * What customers owed, and what credit they held, at the end of a past day,
+ * from each customer's running statement (it matches every balance today to
+ * the naira). Handed back as the change since, so today's figures (which
+ * follow the one-shop rules of customersOwing) roll back exactly.
+ */
+async function customerBalancesSince(branchId: string | null, day: string) {
+  const cutoff = afterDay(day)
+  const moved = await prisma.ledgerEntry.findMany({
+    where: { createdAt: { gte: cutoff }, ...(branchId ? { customer: { branchId } } : {}) },
+    select: { customerId: true },
+    distinct: ["customerId"],
+  })
+  const ids = moved.map((row) => row.customerId)
+  if (ids.length === 0) return { owedChange: 0, creditChange: 0 }
+  const [now, before] = await Promise.all([
+    prisma.customer.findMany({ where: { id: { in: ids } }, select: { id: true, currentBalance: true } }),
+    prisma.ledgerEntry.findMany({
+      where: { customerId: { in: ids }, createdAt: { lt: cutoff } },
+      orderBy: [{ customerId: "asc" }, { createdAt: "desc" }],
+      distinct: ["customerId"],
+      select: { customerId: true, balance: true },
+    }),
+  ])
+  const thenById = new Map(before.map((row) => [row.customerId, money(row.balance)]))
+  let owedChange = 0
+  let creditChange = 0
+  for (const person of now) {
+    const nowBalance = money(person.currentBalance)
+    const thenBalance = thenById.get(person.id) ?? 0
+    owedChange += Math.max(0, nowBalance) - Math.max(0, thenBalance)
+    creditChange += Math.max(0, -nowBalance) - Math.max(0, -thenBalance)
+  }
+  return { owedChange, creditChange }
+}
+
+/**
+ * Supplier bills dated after a past day, and goods sent back after it on
+ * earlier bills. Bills are dated as Money in & out dates their bank payment
+ * (received, else entered), so the bank and what is owed roll back together.
+ */
+async function supplierMovesSince(branchId: string | null, day: string) {
+  const cutoff = afterDay(day)
+  const shop = branchId ? { branchId } : {}
+  const [later, sentBack] = await Promise.all([
+    prisma.purchase.findMany({
+      where: {
+        ...shop,
+        ...payablePurchaseWhere,
+        OR: [{ receivedDate: { gte: cutoff } }, { receivedDate: null, createdAt: { gte: cutoff } }],
+      },
+      select: { totalAmount: true, paidAmount: true, returnedAmount: true, shippingFee: true },
+    }),
+    prisma.supplierReturnLine.findMany({
+      where: {
+        sentAt: { gte: cutoff },
+        moneyEffect: "bill",
+        purchase: {
+          ...shop,
+          ...payablePurchaseWhere,
+          OR: [{ receivedDate: { lt: cutoff } }, { receivedDate: null, createdAt: { lt: cutoff } }],
+        },
+      },
+      select: { cost: true },
+    }),
+  ])
+  let owedOnLater = 0
+  let creditOnLater = 0
+  let billedLater = 0
+  for (const bill of later) {
+    const balance = purchaseBalance(bill)
+    owedOnLater += balance.owed
+    creditOnLater += balance.surplus
+    billedLater += money(bill.totalAmount) - money(bill.returnedAmount)
+  }
+  const sentBackLater = sentBack.reduce((sum, row) => sum + money(row.cost), 0)
+  return { owedOnLater, creditOnLater, billedLater, sentBackLater }
+}
+
+export type EquityLine = { key: string; label: string; hint: string; amount: number; href?: string; children?: Array<{ label: string; amount: number }> }
+
+async function buildBalanceSheet(user: Viewer, asOfInput?: string) {
+  const today = watDayKey()
+  const asOf = asOfInput && isWatDayKey(asOfInput) && asOfInput < today ? asOfInput : today
+  const past = asOf < today
+  const cutoff = afterDay(asOf)
   const branchId = (await viewBranchFilter(user)) ?? null
-  const [finance, owing, stock, shops, creditNoteRows, openingBills, supplierBills, allTime, countsAllTime] = await Promise.all([
-    getFinance(),
+  const [finance, owing, stockNow, shops, creditNoteRows, openingBills, supplierBills, profitToDate, counts, adjustments] = await Promise.all([
+    getFinance({ withLedger: past }),
     customersOwing(branchId),
     stockAtCost(branchId),
     prisma.branch.findMany({ where: { isActive: true }, select: { id: true, name: true } }),
@@ -155,19 +360,68 @@ async function buildBalanceSheet(user: Viewer) {
       where: { ...(branchId ? { branchId } : {}), ...payablePurchaseWhere },
       _sum: { totalAmount: true, returnedAmount: true },
     }),
-    getProfitData("all"),
-    countDifferences(branchId),
+    past ? getProfitData("custom", asOf, BOOKS_START) : getProfitData("all"),
+    countDifferences(branchId, past ? { from: BOOKS_START, to: asOf } : undefined),
+    listAdjustments(branchId),
   ])
 
-  const receivable = owing.reduce((sum, row) => sum + row.owed, 0)
-  const supplierCredit = finance.supplierCredits.reduce((sum, row) => sum + row.owed, 0)
-  const payable = finance.creditors.reduce((sum, row) => sum + row.owed, 0)
-  const creditNotes = creditNoteRows.reduce((sum, row) => sum - money(row.currentBalance), 0)
-  const bankChildren = finance.bankAccounts.map((row) => ({
-    label: `${row.bankName} ${row.accountNumber}`,
-    amount: row.openingBalance + row.salesReceived + row.depositsReceived - row.refundsPaid - row.supplierPaid,
-  }))
-  if (finance.supplierPaidNoBank > 0) {
+  // ---- Today's figures, then rolled back to the day picked ------------------
+  const signedAfter = (entries: Array<{ date: Date; type: "IN" | "OUT"; amount: number }>) =>
+    entries.filter((row) => row.date >= cutoff).reduce((sum, row) => sum + (row.type === "IN" ? row.amount : -row.amount), 0)
+  const cash = finance.cashAccount.balance - (past ? signedAfter(finance.cashAccount.entries) : 0)
+  const bank = finance.bankAccount.balance - (past ? signedAfter(finance.bankAccount.entries) : 0)
+
+  const allShops = await prisma.branch.findMany({ select: { id: true, name: true, isActive: true } })
+  const [[stockSince, customersSince, suppliersSince], moved] = await Promise.all([
+    past
+      ? Promise.all([stockMovedSince(branchId, asOf), customerBalancesSince(branchId, asOf), supplierMovesSince(branchId, asOf)])
+      : Promise.resolve([null, null, null] as const),
+    transfersBetweenShops(branchId, allShops, past ? asOf : undefined),
+  ])
+
+  const stockTotal = stockNow.total - (stockSince?.value ?? 0)
+  const stockPieces = stockNow.pieces - (stockSince?.pieces ?? 0)
+  const stockByCategory = stockNow.byCategory
+    .map((row) => ({ label: row.label, amount: row.amount - (stockSince?.byCategory.get(row.label) ?? 0) }))
+    .filter((row) => Math.abs(row.amount) >= 1)
+    .sort((a, b) => b.amount - a.amount)
+
+  // Each shop's stock at the end of the day, with what it sent and received
+  // from the other shops, so a transfer shows as one shop down and one up.
+  const movedByShop = new Map(moved.byShop.map((row) => [row.shopId, row]))
+  const stockByShop = allShops
+    .filter((shop) => !branchId || shop.id === branchId)
+    .map((shop) => {
+      const onShelf = (stockNow.byShop.get(shop.id) ?? 0) - (stockSince?.byShop.get(shop.id) ?? 0)
+      const transfers = movedByShop.get(shop.id)
+      return {
+        shopId: shop.id,
+        shop: shop.name,
+        onShelf,
+        received: transfers?.received ?? 0,
+        sent: transfers?.sent ?? 0,
+        net: transfers?.net ?? 0,
+        onRoad: transfers?.onRoad ?? 0,
+      }
+    })
+    .filter((row) => allShops.find((shop) => shop.id === row.shopId)?.isActive || Math.abs(row.onShelf) >= 1 || Math.abs(row.net) >= 1 || row.onRoad >= 1)
+    .sort((a, b) => b.onShelf - a.onShelf)
+
+  const receivable = owing.reduce((sum, row) => sum + row.owed, 0) - (customersSince?.owedChange ?? 0)
+  const creditNotes = creditNoteRows.reduce((sum, row) => sum - money(row.currentBalance), 0) - (customersSince?.creditChange ?? 0)
+  const supplierCredit = Math.max(0, finance.supplierCredits.reduce((sum, row) => sum + row.owed, 0) - (suppliersSince?.creditOnLater ?? 0))
+  const payable = Math.max(
+    0,
+    finance.creditors.reduce((sum, row) => sum + row.owed, 0) - (suppliersSince?.owedOnLater ?? 0) + (suppliersSince?.sentBackLater ?? 0)
+  )
+
+  const bankChildren = past
+    ? []
+    : finance.bankAccounts.map((row) => ({
+        label: `${row.bankName} ${row.accountNumber}`,
+        amount: row.openingBalance + row.salesReceived + row.depositsReceived - row.refundsPaid - row.supplierPaid,
+      }))
+  if (!past && finance.supplierPaidNoBank > 0) {
     bankChildren.push({ label: "Paid to suppliers from a bank not named yet", amount: -finance.supplierPaidNoBank })
   }
 
@@ -176,14 +430,14 @@ async function buildBalanceSheet(user: Viewer) {
       key: "cash",
       label: "Cash in the tills",
       hint: "Opening cash, plus cash taken, less shop bills, cash pay-outs and cash moved to the bank.",
-      amount: finance.cashAccount.balance,
+      amount: cash,
       href: "/finance",
     },
     {
       key: "bank",
       label: "Money in the bank",
       hint: "Transfers and POS taken, plus cash paid in, less supplier payments and refunds by bank.",
-      amount: finance.bankAccount.balance,
+      amount: bank,
       href: "/finance",
       children: bankChildren.length > 1 ? bankChildren : undefined,
     },
@@ -204,12 +458,21 @@ async function buildBalanceSheet(user: Viewer) {
     {
       key: "stock",
       label: "Stock on the shelf, at cost",
-      hint: `${stock.pieces.toLocaleString("en-NG")} pieces, each at what it cost us.`,
-      amount: stock.total,
+      hint: `${stockPieces.toLocaleString("en-NG")} pieces, each at what it costs us today.`,
+      amount: stockTotal,
       href: "/inventory",
-      children: stock.byCategory.length > 1 ? stock.byCategory : undefined,
+      children: stockByCategory.length > 1 ? stockByCategory : undefined,
     },
   ]
+  if (moved.onRoad >= 1) {
+    assets.push({
+      key: "stockOnRoad",
+      label: "Stock on the road between shops",
+      hint: "Sent from a shop on an older transfer and not yet accepted at the other shop. It is still the sending shop's.",
+      amount: moved.onRoad,
+      href: "/transfers",
+    })
+  }
   const liabilities: SheetLine[] = [
     {
       key: "payable",
@@ -231,65 +494,163 @@ async function buildBalanceSheet(user: Viewer) {
   const totalLiabilities = liabilities.reduce((sum, row) => sum + row.amount, 0)
   const worth = totalAssets - totalLiabilities
 
-  // ---- Does it balance? ------------------------------------------------------
-  // What the business should be worth from its own records: what it started
-  // with, plus every naira of profit since, plus stock found less stock lost.
-  // The gap to what it actually holds is money that moved without a record:
-  // owner's money put in or taken out, or a paper still missing.
+  // ---- Owner's equity, built from the records --------------------------------
+  // What the business started with, plus every naira of profit since, plus
+  // stock found less stock lost, plus the owner's own money in and out, plus
+  // corrections posted. Whatever is left to reach what the business actually
+  // holds is shown as its own line, "Not explained yet", so the sheet always
+  // adds up and the gap is never hidden inside another figure.
   const openingStock = money(openingBills._sum.totalAmount)
   const carriedDebts = await debtsOffInvoice(branchId, owing)
-  const salesProfit = allTime.shopLines.reduce((sum, row) => sum + row.profit, 0)
-  const startedWith = finance.openingCash + finance.openingBank + openingStock + carriedDebts
-  const profitSince = salesProfit - allTime.expenses
-  const expected = startedWith + profitSince + countsAllTime.net
-  const difference = worth - expected
+  const salesProfit = profitToDate.shopLines.reduce((sum, row) => sum + row.profit, 0)
+  const sales = profitToDate.shopLines.reduce((sum, row) => sum + row.sell, 0)
+  const costSold = profitToDate.shopLines.reduce((sum, row) => sum + row.cost, 0)
+  const capital = finance.openingCash + finance.openingBank + openingStock + carriedDebts
+  const kept = salesProfit - profitToDate.expenses
+  const upToDay = adjustments.filter((row) => row.businessDate <= asOf && !row.reversed)
+  const ownerIn = upToDay.filter((row) => row.kind === "OWNER_IN").reduce((sum, row) => sum + row.amount, 0)
+  const ownerOut = upToDay.filter((row) => row.kind === "OWNER_OUT").reduce((sum, row) => sum + row.amount, 0)
+  const corrections = upToDay.filter((row) => row.kind === "CORRECTION").reduce((sum, row) => sum + row.amount, 0)
+  // Stock received from other shops less stock sent to them, once accepted.
+  // Across every shop it comes to nothing: one shop's loss is another's gain.
+  const transfersNet = moved.net
+  const explained = capital + kept + counts.net + transfersNet + ownerIn - ownerOut + corrections
+  const difference = worth - explained
 
-  // Where the difference sits. Stock rolled forward from its papers: what the
-  // shops started with, plus every supplier bill, less what was sold at its
-  // cost, plus or less the counts. Stock on the shelf beyond that has no paper
-  // behind it; stock short of it was billed but is not on the shelf. Whatever
-  // is left of the difference is money that moved with no record.
-  const billed = money(supplierBills._sum.totalAmount) - money(supplierBills._sum.returnedAmount)
-  const costSold = allTime.shopLines.reduce((sum, row) => sum + row.cost, 0)
-  const stockFromPapers = openingStock + billed - costSold + countsAllTime.net
-  const stockGap = stock.total - stockFromPapers
-  const moneyGap = difference - stockGap
-
-  const explain = [
-    { label: "Opening cash in the tills", amount: finance.openingCash },
-    { label: "Opening money in the bank", amount: finance.openingBank },
-    { label: "Opening stock, at cost", amount: openingStock },
-    { label: "Customer debts carried in (owed, but on no invoice)", amount: carriedDebts },
-    { label: "Profit on sales since the start", amount: salesProfit },
-    { label: "Less approved shop bills since the start", amount: -allTime.expenses },
-    { label: "Stock found on counts", amount: countsAllTime.found },
-    { label: "Less stock missing on counts", amount: -countsAllTime.lost },
+  const equity: EquityLine[] = [
+    {
+      key: "capital",
+      label: "Capital the business started with",
+      hint: "What the shops held when this software started: cash, bank, stock and debts owed to them.",
+      amount: capital,
+      children: [
+        { label: "Opening cash in the tills", amount: finance.openingCash },
+        { label: "Opening money in the bank", amount: finance.openingBank },
+        { label: "Opening stock, at cost", amount: openingStock },
+        { label: "Customer debts carried in (on no invoice)", amount: carriedDebts },
+      ],
+    },
+    {
+      key: "kept",
+      label: "Profit kept since the start",
+      hint: "Sales less what the goods cost, less approved shop bills. The same as Profit & loss over the whole time.",
+      amount: kept,
+      href: "/accounts/profit-and-loss",
+      children: [
+        { label: "Sales, after returns", amount: sales },
+        { label: "Less cost of the goods sold", amount: -costSold },
+        { label: "Less approved shop bills", amount: -profitToDate.expenses },
+      ],
+    },
+    {
+      key: "counts",
+      label: "Stock found less stock missing on counts",
+      hint: "Every approved stock count, at cost.",
+      amount: counts.net,
+      href: "/accounts/corrections#counts",
+      children: [
+        { label: "Found on counts", amount: counts.found },
+        { label: "Missing on counts", amount: -counts.lost },
+      ],
+    },
   ]
+  if (moved.count > 0) {
+    equity.push({
+      key: "transfers",
+      label: branchId ? "Stock received from other shops less stock sent" : "Stock moved between shops",
+      hint: branchId
+        ? "Accepted transfers, at cost. Stock sent goes off this shop's stock; stock received comes onto it. A transfer still waiting or rejected moves nothing."
+        : "Accepted transfers, at cost. Every naira sent by one shop is received by another, so across all shops it comes to nothing.",
+      amount: transfersNet,
+      href: "/transfers",
+      children: [
+        { label: "Received from other shops", amount: moved.received },
+        { label: "Sent to other shops", amount: -moved.sent },
+      ],
+    })
+  }
+  if (ownerIn || ownerOut) {
+    equity.push({
+      key: "owner",
+      label: "Owner's money put in less taken out",
+      hint: "Capital introduced and drawings, posted as adjusting entries.",
+      amount: ownerIn - ownerOut,
+      href: "/accounts/corrections#adjust",
+      children: [
+        { label: "Put in", amount: ownerIn },
+        { label: "Taken out", amount: -ownerOut },
+      ],
+    })
+  }
+  if (corrections) {
+    equity.push({
+      key: "corrections",
+      label: "Corrections posted",
+      hint: "Prior-period adjustments, each with a reason, on Corrections.",
+      amount: corrections,
+      href: "/accounts/corrections#adjust",
+    })
+  }
+  const balanced = Math.abs(difference) <= Math.max(100, Math.abs(totalAssets) / 1_000_000)
+  equity.push({
+    key: "unexplained",
+    label: "Not explained yet",
+    hint: balanced
+      ? "Nothing left to explain."
+      : "Money or stock that moved with no record behind it. The checks below show where it sits and which records look wrong.",
+    amount: difference,
+  })
+
+  // ---- Where the difference sits -----------------------------------------
+  // Stock rolled forward from its papers: what the shops started with, plus
+  // every supplier bill, less what was sold at its cost, plus or less the
+  // counts. Stock on the shelf beyond that has no paper behind it; stock
+  // short of it was billed but is not on the shelf. Whatever is left of the
+  // difference is money that moved with no record.
+  const billed = money(supplierBills._sum.totalAmount) - money(supplierBills._sum.returnedAmount) - (suppliersSince?.billedLater ?? 0)
+  const stockFromPapers = openingStock + billed - costSold + counts.net + transfersNet
+  const stockHeld = stockTotal + moved.onRoad
+  const stockGap = stockHeld - stockFromPapers
+  const moneyGap = difference - stockGap
 
   return {
     scope: scopeName(branchId, shops),
     branchId,
-    asAt: new Date().toISOString(),
+    asOf,
+    past,
+    asAt: past ? new Date(cutoff.getTime() - 1).toISOString() : new Date().toISOString(),
     assets,
     liabilities,
+    equity,
     totalAssets,
     totalLiabilities,
+    totalEquity: worth,
     worth,
-    cashHeldForBills: finance.cashHeldForBills,
+    cashHeldForBills: past ? 0 : finance.cashHeldForBills,
+    shopStock: {
+      rows: stockByShop,
+      transfers: moved.count,
+      received: moved.received,
+      sent: moved.sent,
+      onRoad: moved.onRoad,
+    },
     check: {
-      explain,
-      expected,
+      explain: equity.filter((row) => row.key !== "unexplained").map((row) => ({ label: row.label, amount: row.amount })),
+      expected: explained,
       worth,
       difference,
       // Within ₦1 per ₦1m held, or ₦100, it balances.
-      balanced: Math.abs(difference) <= Math.max(100, Math.abs(totalAssets) / 1_000_000),
+      balanced,
       stock: {
         opening: openingStock,
         billed,
         costSold,
-        counts: countsAllTime.net,
+        counts: counts.net,
+        transfers: transfersNet,
         fromPapers: stockFromPapers,
-        onShelf: stock.total,
+        onShelf: stockTotal,
+        onRoad: moved.onRoad,
+        held: stockHeld,
         gap: stockGap,
       },
       moneyGap,
@@ -300,10 +661,10 @@ async function buildBalanceSheet(user: Viewer) {
 
 export type BalanceSheet = Awaited<ReturnType<typeof buildBalanceSheet>>
 
-export async function getBalanceSheet() {
+export async function getBalanceSheet(asOf?: string) {
   const user = await requireUser()
   if (!(await mayRead(user))) return null
-  return buildBalanceSheet(user)
+  return buildBalanceSheet(user, asOf)
 }
 
 // ---------------------------------------------------------------------------
@@ -375,7 +736,7 @@ export async function getProfitAndLoss(range: ReportRange = "month", businessDat
 // Cash flow
 // ---------------------------------------------------------------------------
 
-type FlowGroup = "sales" | "debts" | "otherIn" | "suppliers" | "bills" | "refunds" | "otherOut" | "moved" | "opening"
+type FlowGroup = "sales" | "debts" | "otherIn" | "suppliers" | "bills" | "refunds" | "otherOut" | "moved" | "opening" | "owner"
 
 const FLOW_LABELS: Record<FlowGroup, string> = {
   sales: "Customers paid for sales",
@@ -387,6 +748,7 @@ const FLOW_LABELS: Record<FlowGroup, string> = {
   otherOut: "Other money paid out",
   moved: "Cash moved from the tills to the bank",
   opening: "Opening money entered",
+  owner: "Owner's own money",
 }
 
 function flowGroup(entry: { category: string; description: string; type: "IN" | "OUT" }): FlowGroup {
@@ -394,6 +756,7 @@ function flowGroup(entry: { category: string; description: string; type: "IN" | 
   if (category.startsWith("Sales Revenue")) return "sales"
   if (category === "Collected on account" || category === "Paid on a replacement") return "debts"
   if (category === "Opening cash" || category === "Opening bank") return "opening"
+  if (category === "Owner's money put in" || category === "Owner's money taken out") return "owner"
   if (category === "Cash to bank" || category === "Cash from the till") return "moved"
   if (category.startsWith("Expense:")) return "bills"
   if (category === "Suppliers payment" || category === "Supplier payment undone") return "suppliers"
@@ -445,8 +808,14 @@ export async function getCashFlow(range: ReportRange = "month", businessDate?: s
     amount: groups.get(group)?.[direction] ?? 0,
     count: groups.get(group)?.count ?? 0,
   })
-  const moneyIn = [line("sales", "in"), line("debts", "in"), line("otherIn", "in"), line("opening", "in")]
-  const moneyOut = [line("suppliers", "out"), line("bills", "out"), line("refunds", "out"), line("otherOut", "out")]
+  const moneyIn = [line("sales", "in"), line("debts", "in"), line("otherIn", "in"), line("opening", "in"), { ...line("owner", "in"), label: "Owner's money put in" }]
+  const moneyOut = [
+    line("suppliers", "out"),
+    line("bills", "out"),
+    line("refunds", "out"),
+    line("otherOut", "out"),
+    { ...line("owner", "out"), label: "Owner's money taken out" },
+  ]
   // Supplier payments undone come back in; shown against what was paid.
   const suppliersBack = groups.get("suppliers")?.in ?? 0
   if (suppliersBack > 0) moneyIn.push({ key: "suppliers", label: "Supplier payments undone (money back)", amount: suppliersBack, count: 0 })

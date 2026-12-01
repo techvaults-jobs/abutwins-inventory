@@ -46,6 +46,8 @@ enum IMEIStatus {
   DISPOSED
   FAULTY
   RETURNED_TO_SUPPLIER
+  /// Handed to another dealer to sell on. Still ours, off our shelf, not paid for.
+  WITH_DEALER
 }
 
 enum ProductTracking {
@@ -291,6 +293,7 @@ model User {
   stockMoves      StockMovement[]
   cashDeposits    CashDeposit[]
   supplierReturnLines SupplierReturnLine[]
+  consignments    Consignment[]
 
   @@index([email])
   @@index([branchId])
@@ -327,6 +330,7 @@ model Branch {
   dayCloses       DayClose[]
   parkedSales     ParkedSale[]
   stockMoves      StockMovement[]
+  stockBatches    StockBatch[]
   openingStock    OpeningStock?
   bankAccounts    BankAccount[]
   priceRequests   PriceRequest[]
@@ -336,6 +340,7 @@ model Branch {
   openingCashAt   DateTime?
   openingCashBy   String?
   supplierReturnLines SupplierReturnLine[]
+  consignments    Consignment[]
 
   @@index([code])
   @@index([isActive])
@@ -381,6 +386,10 @@ model Product {
   marketPrice  Decimal?
   warrantyDays Int              @default(0)
   tracking     ProductTracking  @default(IMEI)
+  /// Counted pieces (tracking NONE) that carry a batch number and an expiry
+  /// date on the pack: medicines, food. Their shelf is split into StockBatch
+  /// rows and sold earliest expiry first. Off for everything else.
+  tracksExpiry Boolean          @default(false)
   isActive     Boolean          @default(true)
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
@@ -395,7 +404,10 @@ model Product {
   reconItems    ReconciliationItem[]
   incomingItems IncomingItem[]
   stockMoves    StockMovement[]
+  stockBatches  StockBatch[]
+  packs         ProductPack[]
   supplierReturnLines SupplierReturnLine[]
+  consignmentLines ConsignmentLine[]
 
   @@index([sku])
   @@index([categoryId])
@@ -451,6 +463,7 @@ model ImeiRecord {
   swapsOld      Swap[]         @relation("SwapOld")
   swapsNew      Swap[]         @relation("SwapNew")
   supplierReturnLines SupplierReturnLine[]
+  consignmentLines ConsignmentLine[]
 
   @@index([imei1])
   @@index([imei2])
@@ -483,6 +496,10 @@ enum StockMoveKind {
   REPAIR_IN
   COUNT_ADJUST
   HAND_CORRECTION
+  DEALER_OUT
+  DEALER_BACK
+  /// Damaged, lost or expired: stock that left us without a sale.
+  WRITE_OFF
 }
 
 /**
@@ -516,6 +533,73 @@ model StockMovement {
   @@index([productId, branchId])
   @@index([businessDate])
   @@index([createdAt])
+}
+
+/**
+ * A named number of an item's pieces: "Carton of 12", "Bag of 50". Stock and
+ * prices stay in pieces; a pack only says how many pieces it holds, so staff
+ * can count a delivery or ring up a sale by the pack without any money rule
+ * changing.
+ */
+model ProductPack {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  name      String
+  /// Pieces in one pack. Always 2 or more.
+  units     Int
+  createdAt DateTime @default(now())
+
+  @@unique([productId, name])
+  @@index([productId])
+}
+
+/**
+ * One batch of an expiry-tracked item on one shop's shelf. The batches of an
+ * item never add up to more than Inventory.quantity; anything above their sum
+ * is stock with no batch recorded (it came in before tracking was switched on,
+ * or by a route that does not carry batches yet), and is shown as such rather
+ * than guessed at.
+ */
+model StockBatch {
+  id        String           @id @default(cuid())
+  productId String
+  product   Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branchId  String
+  branch    Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  /// As printed on the pack.
+  batchNo   String
+  /// Calendar day the pack expires, YYYY-MM-DD.
+  expiresOn String
+  quantity  Int              @default(0)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  moves     StockBatchMove[]
+
+  @@unique([productId, branchId, batchNo])
+  @@index([branchId, expiresOn])
+  @@index([batchNo])
+}
+
+/**
+ * Which batch a shelf move took from or put onto, written in the same
+ * transaction as the StockMovement it splits. A recall reads these to find
+ * every sale a batch went out on.
+ */
+model StockBatchMove {
+  id        String        @id @default(cuid())
+  batchId   String
+  batch     StockBatch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  /// Signed: positive onto the shelf, negative off it.
+  quantity  Int
+  kind      StockMoveKind
+  /// Same paper as the StockMovement: invoice, transfer, or carton number.
+  reference String?
+  userId    String?
+  createdAt DateTime      @default(now())
+
+  @@index([batchId])
+  @@index([reference])
 }
 
 model Inventory {
@@ -660,6 +744,17 @@ model Sale {
   /// instead of selling the goods twice.
   clientRef     String?       @unique
   isWholesale   Boolean       @default(false)
+  /// Set when this invoice bills a dealer for goods they were given to sell on.
+  consignmentId String?
+  consignment   Consignment?  @relation(fields: [consignmentId], references: [id])
+  /// Sold, but the buyer collects later: paid for (or owed) and still in our
+  /// shop. The stock left the shelf at the sale, because it is the buyer's
+  /// now; handing it over is a separate fact from paying for it.
+  collectLater   Boolean      @default(false)
+  handedOverAt   DateTime?
+  /// Who in the shop handed it over, and who took it (the buyer, or a rider).
+  handedOverById String?
+  handedOverTo   String?
   saleDate      DateTime      @default(now())
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -675,6 +770,8 @@ model Sale {
   @@index([saleDate])
   @@index([branchId, status, saleDate])
   @@index([customerId, status])
+  @@index([consignmentId])
+  @@index([collectLater, handedOverAt])
 }
 
 model SaleItem {
@@ -752,6 +849,7 @@ model Customer {
   returns       StockReturn[]
   swaps         Swap[]
   repairs       Repair[]
+  consignments  Consignment[]
 
   @@index([phone])
   @@index([branchId])
@@ -1257,6 +1355,10 @@ model IncomingItem {
   quantity         Int
   identity         IncomingIdentity
   identifiers      String?
+  /// For an item that tracks expiry: the batches counted on arrival, as JSON
+  /// [{ batchNo, expiresOn, quantity }]. Staged here, like the count, and only
+  /// put on the shelf when the carton becomes sellable.
+  batches          String?
   createdAt        DateTime         @default(now())
 
   @@index([lotId])
@@ -1344,4 +1446,71 @@ model PriceRequest {
   @@index([sellerId, status])
   @@index([branchId, status])
   @@index([createdAt])
+}
+
+enum ConsignmentStatus {
+  /// Something is still with the dealer.
+  OPEN
+  /// Every unit came back or was billed.
+  SETTLED
+}
+
+/**
+ * Our goods handed to another dealer to sell on: the Computer Village and Alaba
+ * habit of a neighbour collecting a phone for their customer and paying, or
+ * bringing it back, later.
+ * Where the goods are and what is owed are kept apart on purpose. Handing over
+ * moves stock off our shelf (DEALER_OUT) but is not a sale and owes nothing:
+ * the goods are still ours. Only billing makes an invoice, a normal credit sale
+ * to the dealer, so what they owe sits on their usual statement and is
+ * collected the usual way. Anything not billed comes back (DEALER_BACK).
+ */
+model Consignment {
+  id         String            @id @default(cuid())
+  number     String            @unique
+  branchId   String
+  branch     Branch            @relation(fields: [branchId], references: [id])
+  /// The dealer, kept as a customer so their bills and debt live in one place.
+  customerId String
+  customer   Customer          @relation(fields: [customerId], references: [id])
+  userId     String
+  user       User              @relation(fields: [userId], references: [id])
+  status     ConsignmentStatus @default(OPEN)
+  /// When the dealer promised to pay or bring the goods back.
+  dueDate    DateTime?
+  notes      String?
+  settledAt  DateTime?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  lines ConsignmentLine[]
+  sales Sale[]
+
+  @@index([branchId, status])
+  @@index([customerId])
+  @@index([status])
+}
+
+model ConsignmentLine {
+  id            String      @id @default(cuid())
+  consignmentId String
+  consignment   Consignment @relation(fields: [consignmentId], references: [id], onDelete: Cascade)
+  productId     String
+  product       Product     @relation(fields: [productId], references: [id])
+  /// The numbered unit, for a phone or laptop. One unit per line.
+  imeiId        String?
+  imei          ImeiRecord? @relation(fields: [imeiId], references: [id])
+  quantity      Int
+  /// What the dealer agreed to pay for each one.
+  agreedPrice   Decimal
+  /// What each one cost us on the day it left the shelf.
+  costPrice     Decimal
+  returnedQty   Int         @default(0)
+  billedQty     Int         @default(0)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([consignmentId])
+  @@index([imeiId])
+  @@index([productId])
 }

@@ -134,6 +134,7 @@ export function PosClient({
   const [paid, setPaid] = useState(0)
   const [notes, setNotes] = useState("")
   const [wholesale, setWholesale] = useState(false)
+  const [collectLater, setCollectLater] = useState(false)
   const [newName, setNewName] = useState("")
   const [newPhone, setNewPhone] = useState("")
   const [savingCustomer, setSavingCustomer] = useState(false)
@@ -203,6 +204,7 @@ export function PosClient({
     setNotes("")
     setPaymentRef("")
     setWholesale(false)
+    setCollectLater(false)
     setOrderDiscount(0)
     setDiscountReason("")
     setQuery("")
@@ -913,6 +915,10 @@ export function PosClient({
       toast.error("A part payment needs a buyer name. A walk-in must pay everything now.")
       return
     }
+    if (collectLater && !customerId) {
+      toast.error("Pick or add the buyer, so the shop knows who to hand the goods to later.")
+      return
+    }
     if (due > 0 && customerId) {
       const cust = customers.find((c) => c.id === customerId)
       const ok = await confirm({
@@ -1047,6 +1053,7 @@ export function PosClient({
       paymentReference: wantsBank ? paymentRef.trim() : undefined,
       notes,
       wholesale,
+      collectLater: collectLater || undefined,
       orderDiscount: appliedDiscount,
       discountReason: discountReason.trim() || undefined,
       priceApproval: activeApproval?.token,
@@ -1269,7 +1276,7 @@ export function PosClient({
                   {accessoryHits.slice(0, 6).map((product) => {
                     const parts = detailParts(product.storage, product.condition, product.color, product.category?.name)
                     const onHand = product.stock.find((row) => row.branchId === branchId)?.quantity ?? 0
-                    return (
+                    const row = (
                       <button
                         key={product.id}
                         type="button"
@@ -1288,6 +1295,27 @@ export function PosClient({
                           {formatCurrency(money(product.sellingPrice))}
                         </span>
                       </button>
+                    )
+                    if (!product.packs?.length) return row
+                    // A pack adds that many pieces at the piece price; every
+                    // floor and stock check is the same as typing the count.
+                    return (
+                      <div key={product.id}>
+                        {row}
+                        <div className="flex flex-wrap gap-1.5 px-3 pb-3">
+                          {product.packs.map((pack) => (
+                            <button
+                              key={pack.name}
+                              type="button"
+                              onClick={() => addAccessory(product, pack.units)}
+                              disabled={onHand < pack.units}
+                              className="rounded-full border border-border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              + {pack.name} ({pack.units})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )
                   })}
                   {filtered.length === 0 && accessoryHits.length === 0 && !searchingRemote ? (
@@ -1899,6 +1927,20 @@ export function PosClient({
                       <span className="font-medium">Reseller or dealer sale</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">
                         Re-prices every line from cost with the category markup.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2.5 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"
+                      checked={collectLater}
+                      onChange={(event) => setCollectLater(event.target.checked)}
+                    />
+                    <span>
+                      <span className="font-medium">Buyer collects later</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        The goods stay in the shop for this buyer. Press Hand over on the invoice when they come.
                       </span>
                     </span>
                   </label>

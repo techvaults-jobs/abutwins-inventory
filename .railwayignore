@@ -1,0 +1,5 @@
+# Local files that must never go up with a deploy.
+*.mp4
+*.zip
+*.xlsx
+issues*.jpeg

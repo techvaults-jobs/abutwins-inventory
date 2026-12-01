@@ -11,6 +11,7 @@ export {
   canChangeCost,
   canChangePrices,
   canSeePriceListCost,
+  canSeeBillValues,
   PRICE_SETTER_ROLES,
   canHardDelete,
   isBooksDesk,

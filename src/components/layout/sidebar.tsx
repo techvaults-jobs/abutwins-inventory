@@ -5,7 +5,10 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ChevronRight, PanelLeftClose, Pin, PinOff, Search, X } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { BrandLockup } from "@/components/brand-mark"
+import { BrandLockup, BrandMark } from "@/components/brand-mark"
+import { edition } from "@/lib/edition"
+import { ROLE_LABELS } from "@/lib/roles"
+import type { UserRole } from "@prisma/client"
 import { isOnItem, navGroups, type NavChild, type NavItem } from "@/components/layout/nav"
 import { activeChildHref } from "@/components/layout/nav-active"
 import { pathIsAllowed } from "@/lib/access-path"
@@ -23,13 +26,26 @@ import { usePins } from "@/store/pins"
  * nobody has to remember where Opening stock sheet went, and it can be opened by
  * hand from anywhere to jump straight to a section.
  */
-export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[]; badges?: Record<string, number> }) {
+export function Sidebar({
+  allowedHrefs,
+  badges = {},
+  company,
+  user,
+}: {
+  allowedHrefs: string[]
+  badges?: Record<string, number>
+  /** The company's own name from Shop details, shown beside its logo. */
+  company?: string
+  user?: { name?: string | null; role: UserRole }
+}) {
   const pathname = usePathname()
   const open = useUI((state) => state.sidebarOpen)
   const setSidebar = useUI((state) => state.setSidebar)
   const desktopSidebar = useUI((state) => state.desktopSidebar)
   const setDesktopSidebar = useUI((state) => state.setDesktopSidebar)
   const setCommandOpen = useUI((state) => state.setCommandOpen)
+  // Until Shop details holds a real name, the product's own name stands in.
+  const named = Boolean(company && company !== edition.company.name)
   const pins = usePins((state) => state.pins)
   const loadPins = usePins((state) => state.load)
   const togglePin = usePins((state) => state.toggle)
@@ -88,10 +104,22 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
         )}
       >
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
-          <BrandLockup light compact />
+          {edition.id === "stockvaults" ? (
+            <Link href="/dashboard" onClick={() => setSidebar(false)} className="flex min-w-0 items-center gap-2.5 rounded-md">
+              <BrandMark size={30} className="shrink-0 border border-sidebar-border" />
+              <span className="min-w-0 leading-tight">
+                <span className="block truncate text-[13px] font-semibold text-sidebar-strong">{named ? company : "StockVaults"}</span>
+                <span className="block truncate font-mono text-[10px] uppercase tracking-[0.08em] text-sidebar-foreground/70">
+                  {named ? "StockVaults" : "by TechVaults"}
+                </span>
+              </span>
+            </Link>
+          ) : (
+            <BrandLockup light compact />
+          )}
           <button
             type="button"
-            className="hidden h-9 w-9 items-center justify-center rounded-lg text-sidebar-foreground/60 transition-colors hover:bg-sidebar-muted hover:text-white lg:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-lg text-sidebar-foreground/60 transition-colors hover:bg-sidebar-muted hover:text-sidebar-strong lg:inline-flex"
             onClick={() => setDesktopSidebar(false)}
             aria-label="Hide menu"
             title="Hide menu"
@@ -100,7 +128,7 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
           </button>
           <button
             type="button"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-sidebar-foreground/70 transition-colors hover:bg-sidebar-muted hover:text-white lg:hidden"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-sidebar-foreground/70 transition-colors hover:bg-sidebar-muted hover:text-sidebar-strong lg:hidden"
             onClick={() => setSidebar(false)}
             aria-label="Close menu"
             title="Close menu"
@@ -115,7 +143,7 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
               setSidebar(false)
               setCommandOpen(true)
             }}
-            className="flex w-full items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-muted/60 px-2.5 py-2 text-left text-[13px] text-sidebar-foreground/70 transition-colors duration-press ease-standard hover:border-sidebar-foreground/25 hover:text-white"
+            className="flex w-full items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-muted/60 px-2.5 py-2 text-left text-[13px] text-sidebar-foreground/70 transition-colors duration-press ease-standard hover:border-sidebar-foreground/25 hover:text-sidebar-strong"
           >
             <Search className="h-4 w-4 shrink-0" />
             <span className="min-w-0 flex-1 truncate">Search or jump to…</span>
@@ -127,7 +155,7 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-10 pt-4">
           {pinned.length ? (
             <div className="motion-rise">
-              <p className="mb-1.5 flex items-center gap-1 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40">
+              <p className="sidebar-group-label mb-1.5 flex items-center gap-1 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40">
                 <Pin className="h-3 w-3" /> Pinned
               </p>
               <div className="space-y-0.5">
@@ -149,7 +177,7 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
           ) : null}
           {groups.map((group) => (
             <div key={group.label}>
-              <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40">
+              <p className="sidebar-group-label mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40">
                 {group.label}
               </p>
               <div className="space-y-0.5">
@@ -188,6 +216,17 @@ export function Sidebar({ allowedHrefs, badges = {} }: { allowedHrefs: string[];
             </div>
           ))}
         </nav>
+        {edition.id === "stockvaults" && user ? (
+          <div className="flex shrink-0 items-center gap-2.5 border-t border-sidebar-border px-4 py-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sidebar-strong text-[11px] font-semibold text-sidebar">
+              {(user.name ?? "?").slice(0, 2).toUpperCase()}
+            </span>
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate text-[13px] font-medium text-sidebar-strong">{user.name}</span>
+              <span className="block truncate text-[11px] text-sidebar-foreground/70">{ROLE_LABELS[user.role]}</span>
+            </span>
+          </div>
+        ) : null}
       </aside>
     </>
   )
@@ -204,7 +243,7 @@ function PinButton({ name, pinned, onPin }: { name: string; pinned: boolean; onP
       onClick={onPin}
       aria-label={pinned ? `Unpin ${name}` : `Pin ${name} to the top`}
       title={pinned ? "Unpin" : "Pin to the top"}
-      className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground/45 opacity-0 transition-[opacity,color] duration-press ease-standard hover:text-white focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-50"
+      className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground/45 opacity-0 transition-[opacity,color] duration-press ease-standard hover:text-sidebar-strong focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-50"
     >
       {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
     </button>
@@ -240,12 +279,12 @@ function NavLeaf({
       className={cn(
         "relative flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors duration-press ease-standard",
         active
-          ? "bg-sidebar-active font-semibold text-white"
-          : "font-medium text-sidebar-foreground/75 hover:bg-sidebar-muted hover:text-white"
+          ? "sidebar-active-item bg-sidebar-active font-semibold text-sidebar-strong"
+          : "font-medium text-sidebar-foreground/75 hover:bg-sidebar-muted hover:text-sidebar-strong"
       )}
     >
       {active ? <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-brand" /> : null}
-      <Icon className={cn("h-4 w-4 shrink-0", active ? "text-white" : "text-sidebar-foreground/55")} />
+      <Icon className={cn("h-4 w-4 shrink-0", active ? "text-sidebar-strong" : "text-sidebar-foreground/55")} />
       <span className="min-w-0 flex-1 whitespace-normal leading-snug">{name}</span>
       {badge ? (
         <span
@@ -296,7 +335,7 @@ function NavBranch({
       <div
         className={cn(
           "group relative flex items-center rounded-lg transition-colors",
-          inside ? "bg-sidebar-active" : "hover:bg-sidebar-muted"
+          inside ? "sidebar-active-item bg-sidebar-active" : "hover:bg-sidebar-muted"
         )}
       >
         {inside ? <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-brand" /> : null}
@@ -306,10 +345,10 @@ function NavBranch({
           aria-current={inside ? "page" : undefined}
           className={cn(
             "flex min-w-0 flex-1 items-center gap-2.5 rounded-l-lg py-2 pl-2.5 text-[13px] transition-colors",
-            inside ? "font-semibold text-white" : "font-medium text-sidebar-foreground/75 hover:text-white"
+            inside ? "font-semibold text-sidebar-strong" : "font-medium text-sidebar-foreground/75 hover:text-sidebar-strong"
           )}
         >
-          <Icon className={cn("h-4 w-4 shrink-0", inside ? "text-white" : "text-sidebar-foreground/55")} />
+          <Icon className={cn("h-4 w-4 shrink-0", inside ? "text-sidebar-strong" : "text-sidebar-foreground/55")} />
           <span className="whitespace-normal leading-snug">{item.name}</span>
         </Link>
         <PinButton name={item.name} pinned={pinned} onPin={onPin} />
@@ -320,7 +359,7 @@ function NavBranch({
           aria-label={open ? `Hide ${item.name} sections` : `Show ${item.name} sections`}
           className={cn(
             "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors",
-            inside ? "text-white/70 hover:text-white" : "text-sidebar-foreground/45 hover:text-white"
+            inside ? "text-sidebar-strong/70 hover:text-sidebar-strong" : "text-sidebar-foreground/45 hover:text-sidebar-strong"
           )}
         >
           <ChevronRight className={cn("h-3.5 w-3.5 transition-transform duration-200", open ? "rotate-90" : "")} />
@@ -343,8 +382,8 @@ function NavBranch({
                 className={cn(
                   "relative flex items-center gap-2 rounded-lg py-1.5 pl-4 pr-2.5 text-[12.5px] transition-colors",
                   active
-                    ? "font-semibold text-white"
-                    : "font-medium text-sidebar-foreground/60 hover:bg-sidebar-muted hover:text-white"
+                    ? "font-semibold text-sidebar-strong"
+                    : "font-medium text-sidebar-foreground/60 hover:bg-sidebar-muted hover:text-sidebar-strong"
                 )}
               >
                 <span

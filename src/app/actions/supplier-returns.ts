@@ -1,5 +1,6 @@
 "use server"
 
+import { reportReach } from "@/lib/report-reach"
 import { prisma } from "@/lib/prisma"
 import { requireUser } from "@/lib/session"
 import { can } from "@/lib/permissions"
@@ -32,7 +33,10 @@ export type SupplierReturnRow = {
  */
 export async function getSupplierReturnsReport(requestedBranchId?: string, range?: string, businessDate?: string, fromDate?: string) {
   const user = await requireUser()
-  if (!(await can(user.role, "view.reports"))) return { rows: [] as SupplierReturnRow[], from: "", to: "" }
+  // Supplier send-backs: for someone whose Reports reach supplier bills (see reportReach).
+  if (!(await can(user.role, "view.reports")) || !(await reportReach(user.role)).purchases) {
+    return { rows: [] as SupplierReturnRow[], from: "", to: "" }
+  }
   await backfillSupplierReturnLines()
 
   const scoped = await scopedBranchId(user.role, user.branchId, requestedBranchId)

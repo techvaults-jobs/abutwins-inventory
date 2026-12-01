@@ -12,8 +12,10 @@ export function AppFrame({
   shops,
   user,
   allowedHrefs,
+  company,
   children,
 }: {
+  company?: string
   unread: number
   badges: Record<string, number>
   shops: { branches: Array<{ id: string; name: string; code: string }>; active: string } | null
@@ -23,7 +25,7 @@ export function AppFrame({
 }) {
   const pathname = usePathname()
   return (
-    <AppShell title={titleFor(pathname)} unread={unread} badges={badges} user={user} shops={shops} allowedHrefs={allowedHrefs}>
+    <AppShell title={titleFor(pathname)} unread={unread} badges={badges} user={user} shops={shops} allowedHrefs={allowedHrefs} company={company}>
       {children}
     </AppShell>
   )

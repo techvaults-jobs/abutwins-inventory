@@ -1,6 +1,8 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { OWNER_IN_NOTE, OWNER_OUT_NOTE, ownerMoneyInWhere, ownerMoneyOutWhere } from "@/lib/books-adjust"
+import { edition } from "@/lib/edition"
 import { ExpenseCategory, Prisma, UserRole } from "@prisma/client"
 import * as bcrypt from "bcryptjs"
 import { prisma } from "@/lib/prisma"
@@ -34,7 +36,9 @@ import {
 import { dueAfterReturns, piecesStillSold, returnedSaleLineIds, returnedValueBySale } from "@/lib/returned-value"
 import { receiptsInWindow } from "@/lib/receipts"
 import { customersOwing } from "@/lib/owed"
+import { NO_REACH, reportReach, type ReportReach } from "@/lib/report-reach"
 import { displayPartyName, partyNameKey } from "@/lib/party-key"
+import { readLogo } from "@/lib/logo"
 
 function emptyFinance() {
   return {
@@ -405,7 +409,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       type: "EXPENSE",
       // Return refunds and Swap Deal pay-outs. Supplier payments are left out:
       // they are already in supplierPayments.
-      OR: [{ reference: { startsWith: "RTN-" } }, { description: { startsWith: "Swap payable" } }],
+      OR: [{ reference: { startsWith: "RTN-" } }, { description: { startsWith: "Swap payable" } }, ownerMoneyOutWhere],
     },
     include: { branch: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
@@ -421,7 +425,11 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       date: entry.createdAt,
       branch: entry.branch.name,
       type: "OUT",
-      category: entry.description?.startsWith("Swap payable") ? "Swap Deal pay-out" : "Refund on a return",
+      category: entry.description?.startsWith("Swap payable")
+        ? "Swap Deal pay-out"
+        : entry.description?.startsWith(OWNER_OUT_NOTE)
+          ? "Owner's money taken out"
+          : "Refund on a return",
       description: entry.description || entry.reference || "Refund",
       amount,
     })
@@ -451,7 +459,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       date: entry.createdAt,
       branch: entry.branch.name,
       type: "OUT",
-      category: "Cash pay-out",
+      category: entry.description?.startsWith(OWNER_OUT_NOTE) ? "Owner's money taken out" : "Cash pay-out",
       description: entry.description || entry.reference || "Cash pay-out",
       amount,
     })
@@ -460,7 +468,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
   // Money that came in with no payment on a sale behind it (see
   // offInvoiceMoneyInWhere), and cash paid to a supplier then undone.
   const otherMoneyIn = await prisma.financeEntry.findMany({
-    where: { ...where, account: { in: ["CASH", "BANK"] }, OR: [offInvoiceMoneyInWhere, cashSupplierUndoWhere] },
+    where: { ...where, account: { in: ["CASH", "BANK"] }, OR: [offInvoiceMoneyInWhere, cashSupplierUndoWhere, ownerMoneyInWhere] },
     include: { branch: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
   })
@@ -476,7 +484,9 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       type: "IN" as const,
       category: entry.description?.startsWith(SUPPLIER_PAYMENT_UNDO_NOTE)
         ? "Supplier payment undone"
-        : entry.reference?.startsWith("RTN-")
+        : entry.description?.startsWith(OWNER_IN_NOTE)
+          ? "Owner's money put in"
+          : entry.reference?.startsWith("RTN-")
           ? "Paid on a replacement"
           : "Collected on account",
       description: entry.description || entry.reference || "Money in",
@@ -957,7 +967,7 @@ export async function getBankAccountLedger(bankAccountId: string) {
 
   // Customer money into this account with no sale payment behind it
   const otherIn = await prisma.financeEntry.findMany({
-    where: { bankAccountId, account: "BANK", ...offInvoiceMoneyInWhere },
+    where: { bankAccountId, account: "BANK", OR: [offInvoiceMoneyInWhere, ownerMoneyInWhere] },
     orderBy: { createdAt: "desc" },
   })
   for (const entry of otherIn) {
@@ -965,7 +975,11 @@ export async function getBankAccountLedger(bankAccountId: string) {
       id: `in-${entry.id}`,
       date: entry.createdAt,
       type: "IN",
-      category: entry.reference?.startsWith("RTN-") ? "Paid on a replacement" : "Collected on account",
+      category: entry.description?.startsWith(OWNER_IN_NOTE)
+        ? "Owner's money put in"
+        : entry.reference?.startsWith("RTN-")
+          ? "Paid on a replacement"
+          : "Collected on account",
       description: entry.description || entry.reference || "Money in",
       amount: money(entry.amount),
       reference: entry.reference,
@@ -978,7 +992,7 @@ export async function getBankAccountLedger(bankAccountId: string) {
       bankAccountId,
       account: "BANK",
       type: "EXPENSE",
-      OR: [{ reference: { startsWith: "RTN-" } }, { description: { startsWith: "Swap payable" } }],
+      OR: [{ reference: { startsWith: "RTN-" } }, { description: { startsWith: "Swap payable" } }, ownerMoneyOutWhere],
     },
     include: { branch: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
@@ -988,7 +1002,11 @@ export async function getBankAccountLedger(bankAccountId: string) {
       id: `out-${entry.id}`,
       date: entry.createdAt,
       type: "OUT",
-      category: entry.description?.startsWith("Swap payable") ? "Swap Deal pay-out" : "Refund on a return",
+      category: entry.description?.startsWith("Swap payable")
+        ? "Swap Deal pay-out"
+        : entry.description?.startsWith(OWNER_OUT_NOTE)
+          ? "Owner's money taken out"
+          : "Refund on a return",
       description: entry.description || entry.reference || "Payment out",
       amount: money(entry.amount),
       reference: entry.reference,
@@ -1932,7 +1950,7 @@ export async function getSettings() {
     update: {},
     create: {
       key: "company.footer",
-      value: "Thank you for buying from Abu Twins",
+      value: edition.company.footer,
       description: "Thank-you line at the bottom of invoices",
     },
   })
@@ -1967,12 +1985,6 @@ const LETTERHEAD_FIELDS = [
   { key: "company.footer", description: "Thank-you line at the bottom of invoices" },
 ] as const
 
-function validLogo(value: string) {
-  if (!value) return true
-  if (!value.startsWith("data:image/")) return false
-  if (value.length > 220_000) return false
-  return /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(value)
-}
 
 /**
  * Name, logo, address and thank-you line on every printed paper.
@@ -2005,7 +2017,10 @@ export async function saveLetterhead(formData: FormData) {
   if (clearLogo) {
     next.push({ key: "company.logo", value: "", description: LETTERHEAD_FIELDS[5].description })
   } else if (logo) {
-    if (!validLogo(logo)) return { error: "Use a JPEG, PNG or WebP logo under 150 KB." }
+    // Checked by its bytes, not only its label: the same check the logo
+    // address uses before it serves the picture to every screen.
+    const checked = readLogo(logo)
+    if ("error" in checked) return { error: checked.error }
     next.push({ key: "company.logo", value: logo, description: LETTERHEAD_FIELDS[5].description })
   }
 
@@ -2071,6 +2086,7 @@ export async function getReportData(
       creditors: [],
       supplierCredits: [],
       period: empty,
+      reach: NO_REACH as ReportReach,
       prior: { from: emptyPrior.from, to: emptyPrior.to, revenue: 0, collected: 0, expenses: 0 },
     }
   }
@@ -2080,36 +2096,45 @@ export async function getReportData(
   const span: ReportRange = range === "week" || range === "day" || range === "custom" ? range : "month"
   const period = reportPeriodWindow(day, span, fromDate)
   const prior = reportPreviousWindow(period, span)
+  // How far this person's Reports reach (see reportReach): their own work only
+  // for the till and the workshop, and only the sections whose pages they open.
+  const reach = await reportReach(user.role)
+  const own = reach.mine ? { userId: user.id } : {}
   const shopWhere = branchId ? { branchId } : {}
+  const workWhere = { ...shopWhere, ...own }
   await healOpeningStockBills()
   const [sales, expenses, swaps, returns, inventory, debtors, purchases, priorSales, priorExpenses, creditHouses] = await Promise.all([
     prisma.sale.findMany({
-      where: { status: "COMPLETED", ...shopWhere, saleDate: { gte: period.start, lt: period.end } },
+      where: { status: "COMPLETED", ...workWhere, saleDate: { gte: period.start, lt: period.end } },
       include: { branch: true, items: true, customer: true, payments: true },
     }),
-    prisma.expense.findMany({
-      where: { ...shopWhere, approvedAt: { not: null }, date: { gte: period.start, lt: period.end } },
-      include: { branch: true },
-    }),
+    reach.expenses
+      ? prisma.expense.findMany({
+          where: { ...workWhere, approvedAt: { not: null }, date: { gte: period.start, lt: period.end } },
+          include: { branch: true },
+        })
+      : Promise.resolve([]),
     // The list: swaps finished in the period (dated by when they finished, when
     // their invoice and money are written, so each lands in one period), plus
     // every swap still waiting, marked as such. Totals use the finished ones.
-    prisma.swap.findMany({
-      where: {
-        ...shopWhere,
-        OR: [
-          { status: "COMPLETED", completedAt: { gte: period.start, lt: period.end } },
-          { status: { in: ["PENDING", "APPROVED"] } },
-        ],
-      },
-      include: { branch: true, customer: true, newProduct: true },
-      orderBy: { createdAt: "desc" },
-    }),
+    reach.swaps
+      ? prisma.swap.findMany({
+          where: {
+            ...workWhere,
+            OR: [
+              { status: "COMPLETED", completedAt: { gte: period.start, lt: period.end } },
+              { status: { in: ["PENDING", "APPROVED"] } },
+            ],
+          },
+          include: { branch: true, customer: true, newProduct: true },
+          orderBy: { createdAt: "desc" },
+        })
+      : Promise.resolve([]),
     // The list: returns logged or finished in the period, so the items behind
     // Sales returns appear even when they were logged earlier. Declined ones out.
     prisma.stockReturn.findMany({
       where: {
-        ...shopWhere,
+        ...workWhere,
         status: { not: "REJECTED" },
         OR: [
           { createdAt: { gte: period.start, lt: period.end } },
@@ -2119,35 +2144,43 @@ export async function getReportData(
       include: { branch: true, customer: true, imei: { include: { product: true } } },
       orderBy: { createdAt: "desc" },
     }),
-    prisma.inventory.findMany({
-      where: branchId ? { branchId } : undefined,
-      include: { product: true, branch: true },
-    }),
+    reach.stock
+      ? prisma.inventory.findMany({
+          where: branchId ? { branchId } : undefined,
+          include: { product: true, branch: true },
+        })
+      : Promise.resolve([]),
     prisma.customer.findMany({
       where: { currentBalance: { gt: 0 }, ...(branchId ? { branchId } : {}) },
       include: { branch: true },
       orderBy: { currentBalance: "desc" },
     }),
-    prisma.purchase.findMany({
-      where: {
-        ...shopWhere,
-        ...payablePurchaseWhere,
-      },
-      include: { supplier: true, branch: true },
-    }),
+    reach.suppliers
+      ? prisma.purchase.findMany({
+          where: {
+            ...shopWhere,
+            ...payablePurchaseWhere,
+          },
+          include: { supplier: true, branch: true },
+        })
+      : Promise.resolve([] as Prisma.PurchaseGetPayload<{ include: { supplier: true; branch: true } }>[]),
     prisma.sale.findMany({
-      where: { status: "COMPLETED", ...shopWhere, saleDate: { gte: prior.start, lt: prior.end } },
+      where: { status: "COMPLETED", ...workWhere, saleDate: { gte: prior.start, lt: prior.end } },
       select: { totalAmount: true, paidAmount: true, creditNoteUsed: true, paymentMethod: true, payments: { select: { method: true, amount: true } } },
     }),
-    prisma.expense.findMany({
-      where: { ...shopWhere, approvedAt: { not: null }, date: { gte: prior.start, lt: prior.end } },
-      select: { amount: true },
-    }),
-    prisma.supplier.findMany({
-      // Opening stock names are never a real house: no credit from them either.
-      where: { creditBalance: { gt: 0 }, NOT: openingStockSupplierWhere },
-      select: { id: true, name: true, creditBalance: true },
-    }),
+    reach.expenses
+      ? prisma.expense.findMany({
+          where: { ...workWhere, approvedAt: { not: null }, date: { gte: prior.start, lt: prior.end } },
+          select: { amount: true },
+        })
+      : Promise.resolve([]),
+    reach.suppliers
+      ? prisma.supplier.findMany({
+          // Opening stock names are never a real house: no credit from them either.
+          where: { creditBalance: { gt: 0 }, NOT: openingStockSupplierWhere },
+          select: { id: true, name: true, creditBalance: true },
+        })
+      : Promise.resolve([]),
   ])
   // Supplier money house by house, netted the way Home, Money in & out and
   // Check the books net it (groupSupplierLedgers). Bills were listed one by
@@ -2243,8 +2276,8 @@ export async function getReportData(
   // Money in by the day it arrived, like Balance the till: debts collected in
   // the period count, and a later payment on a period sale does not.
   const [receipts, priorReceipts] = await Promise.all([
-    receiptsInWindow({ branchId, start: period.start, end: period.end }),
-    receiptsInWindow({ branchId, start: prior.start, end: prior.end }),
+    receiptsInWindow({ branchId, start: period.start, end: period.end, userId: reach.mine ? user.id : undefined }),
+    receiptsInWindow({ branchId, start: prior.start, end: prior.end, userId: reach.mine ? user.id : undefined }),
   ])
   const priorExpense = priorExpenses.reduce((sum, row) => sum + money(row.amount), 0)
   // Sales returns: value taken back on refunds and credit notes finished in
@@ -2252,7 +2285,7 @@ export async function getReportData(
   // line that turns gross sales into net sales.
   const finishedReturns = await prisma.stockReturn.findMany({
     where: {
-      ...shopWhere,
+      ...workWhere,
       status: "COMPLETED",
       outcome: { in: ["REFUND", "CREDIT_NOTE"] },
       completedAt: { gte: period.start, lt: period.end },
@@ -2305,12 +2338,14 @@ export async function getReportData(
   // money is in no total yet. Shown beside the totals so Reports and those
   // screens tell the same story, without counting anything twice.
   const [openSwaps, openReturns, periodDue] = await Promise.all([
-    prisma.swap.findMany({
-      where: { ...shopWhere, status: { in: ["PENDING", "APPROVED"] } },
-      select: { balanceAmount: true, status: true },
-    }),
+    reach.swaps
+      ? prisma.swap.findMany({
+          where: { ...workWhere, status: { in: ["PENDING", "APPROVED"] } },
+          select: { balanceAmount: true, status: true },
+        })
+      : Promise.resolve([]),
     prisma.stockReturn.findMany({
-      where: { ...shopWhere, status: { in: ["PENDING", "APPROVED"] }, outcome: { in: ["REFUND", "CREDIT_NOTE"] } },
+      where: { ...workWhere, status: { in: ["PENDING", "APPROVED"] }, outcome: { in: ["REFUND", "CREDIT_NOTE"] } },
       select: { returnValue: true, refundAmount: true },
     }),
     // Still unpaid on the period's sales, after what returns already cleared.
@@ -2320,12 +2355,12 @@ export async function getReportData(
   ])
   // Customers owe: the shared rule (see customersOwing), so Home, Reports and
   // Check the books agree for every shop.
-  const shopDebtors = (await customersOwing(branchId)).map((row) => ({
+  const shopDebtors = (reach.customers ? await customersOwing(branchId) : []).map((row) => ({
     ...row,
     currentBalance: new Prisma.Decimal(row.owed),
   }))
   const loggedReturns = await prisma.stockReturn.count({
-    where: { ...shopWhere, createdAt: { gte: period.start, lt: period.end } },
+    where: { ...workWhere, createdAt: { gte: period.start, lt: period.end } },
   })
 
   const waiting = {
@@ -2352,6 +2387,7 @@ export async function getReportData(
     creditors,
     supplierCredits,
     period,
+    reach,
     prior: {
       from: prior.from,
       to: prior.to,

@@ -1,9 +1,11 @@
-import { createCategory, deleteCategory, getCatalogTaxonomy, updateCategory } from "@/app/actions/catalog"
+import { createCategory, deleteCategory, getCatalogTaxonomy, mergeCategories, updateCategory } from "@/app/actions/catalog"
 import { ActionForm } from "@/components/action-form"
 import { FormField } from "@/components/form-field"
 import { EmptyState, PageHeader, SectionCard } from "@/components/shared"
 import { Input } from "@/components/ui/input"
+import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { isSuperAdmin } from "@/lib/roles"
 import { canHardDelete, canManageCatalog } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
 import { CatalogLocked } from "../catalog-locked"
@@ -15,6 +17,8 @@ export default async function CategoriesPage() {
 
   const canRemove = canHardDelete(me.role)
   const { categories } = await getCatalogTaxonomy()
+  const canMerge = isSuperAdmin(me.role)
+  const lookalikes = likelyDuplicates(categories)
 
   return (
     <div className="space-y-6">
@@ -122,7 +126,75 @@ export default async function CategoriesPage() {
             </ul>
           )}
         </SectionCard>
+
+        {canMerge && categories.length > 1 ? (
+          <SectionCard
+            className="mt-6"
+            title="Merge duplicate categories"
+            description="Moves every item from the duplicate into the category you keep, then removes the duplicate. Sales, stock and supplier bills follow their items, so nothing else changes. System Administrator only."
+          >
+            {lookalikes.length > 0 ? (
+              <div className="mb-4 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+                <p className="font-medium">These look like the same category typed twice:</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {lookalikes.map((group) => (
+                    <li key={group.join("|")}>{group.join(", ")}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <ActionForm
+              action={mergeCategories}
+              submit="Merge categories"
+              successMessage="Categories merged"
+              confirmModal={{
+                title: "Merge these categories?",
+                description: "Every item in the duplicate moves to the category you keep, and the duplicate is removed. This cannot be undone in one step.",
+                tone: "warning",
+                confirmLabel: "Merge",
+              }}
+            >
+              <div className="grid gap-4 sm:grid-cols-2">
+              <FormField label="Duplicate to fold in (it will be removed)">
+                <Select name="fromId" required defaultValue="">
+                  <option value="" disabled>
+                    Pick the duplicate
+                  </option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name} ({category._count.products} item{category._count.products === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              <FormField label="Category to keep">
+                <Select name="intoId" required defaultValue="">
+                  <option value="" disabled>
+                    Pick the one to keep
+                  </option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name} ({category._count.products} item{category._count.products === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              </div>
+            </ActionForm>
+          </SectionCard>
+        ) : null}
       </div>
     </div>
   )
+}
+
+/** Names that differ only by case, spacing or a plural "S": LAPTOP and LAPTOPS. */
+function likelyDuplicates(categories: Array<{ name: string }>) {
+  const key = (name: string) => name.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(ES|S)$/, "")
+  const groups = new Map<string, string[]>()
+  for (const category of categories) {
+    const k = key(category.name)
+    groups.set(k, [...(groups.get(k) ?? []), category.name])
+  }
+  return [...groups.values()].filter((group) => group.length > 1)
 }

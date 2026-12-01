@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { edition } from "@/lib/edition"
 import { Download, PlusSquare, Share, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -93,7 +94,7 @@ function AppleGuide({ open, onOpenChange }: { open: boolean; onOpenChange: (open
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Put Abu Twins on your home screen</DialogTitle>
+          <DialogTitle>Put {edition.shortName} on your home screen</DialogTitle>
           <DialogDescription>It then opens full screen like any other app, and keeps working when the network drops.</DialogDescription>
         </DialogHeader>
         <ol className="space-y-3 text-sm">
@@ -175,9 +176,9 @@ export function InstallAppBanner() {
   return (
     <div className="surface-card flex items-center gap-3 p-3 lg:hidden">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/icons/icon-192.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl" />
+      <img src={`${edition.iconDir}/icon-192.png`} alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold">Use Abu Twins as an app</p>
+        <p className="text-sm font-semibold">Use {edition.shortName} as an app</p>
         <p className="text-xs text-muted-foreground">Opens full screen from your home screen, and keeps working offline.</p>
       </div>
       <Button

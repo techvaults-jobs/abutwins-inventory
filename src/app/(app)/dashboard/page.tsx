@@ -293,6 +293,7 @@ export default async function DashboardPage() {
           <StatCard
             label={data.kpis.stockAtCost ? "Stock at cost" : "Stock at sell price"}
             value={formatCurrency(data.kpis.stockValue)}
+            hint={data.kpis.withDealers > 0 ? `${formatCurrency(data.kpis.withDealers)} of it is with dealers` : undefined}
             href="/inventory"
           />
           <StatCard

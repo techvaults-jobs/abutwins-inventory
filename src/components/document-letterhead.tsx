@@ -36,7 +36,7 @@ export function DocumentLetterhead({
             <div className="min-w-0">
               <p className="text-xl font-semibold leading-tight tracking-tight">{brand.name}</p>
               {brand.tagline ? (
-                <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7CFF86]">
+                <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-shell-label">
                   {brand.tagline}
                 </p>
               ) : null}
@@ -44,7 +44,7 @@ export function DocumentLetterhead({
             </div>
           </div>
           <div className="ml-auto text-right">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#7CFF86]">{documentKind}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-shell-label">{documentKind}</p>
             {documentTitle ? <p className="mt-1 text-lg font-semibold leading-tight">{documentTitle}</p> : null}
             {meta?.filter(Boolean).map((line) => (
               <p key={line} className="text-[11px] text-white/75">

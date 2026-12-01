@@ -6,6 +6,7 @@ import {
   BookOpen,
   Boxes,
   Building2,
+  CalendarClock,
   ClipboardCheck,
   DatabaseBackup,
   Factory,
@@ -15,6 +16,7 @@ import {
   Landmark,
   Lightbulb,
   GitBranch,
+  Handshake,
   LayoutDashboard,
   ListOrdered,
   Lock,
@@ -43,7 +45,9 @@ import {
   Users,
   Wallet,
   Wrench,
+  ClipboardList,
 } from "lucide-react"
+import { edition } from "@/lib/edition"
 import type { LucideIcon } from "lucide-react"
 
 /**
@@ -134,6 +138,10 @@ export const navGroups: NavGroup[] = [
     label: "Stock",
     items: [
       { name: "Shop stock", href: "/inventory", icon: Boxes },
+      // Batch and expiry is a StockVaults module, so Abu Twins' menu is as it was.
+      ...(edition.id === "stockvaults"
+        ? [{ name: "Batches and expiry", href: "/inventory/batches", icon: CalendarClock }]
+        : []),
       {
         name: "Phones & items",
         href: "/products",
@@ -207,7 +215,16 @@ export const navGroups: NavGroup[] = [
         icon: ArrowLeftRight,
         children: [
           { name: "All transfers", href: "/transfers", icon: ArrowLeftRight, hint: "Waiting, accepted and rejected" },
-          { name: "Start a transfer", href: "/transfers/new", icon: PlusCircle, hint: "Send stock to another Abu Twins shop" },
+          { name: "Start a transfer", href: "/transfers/new", icon: PlusCircle, hint: edition.id === "stockvaults" ? "Send stock to another of your shops" : "Send stock to another Abu Twins shop" },
+        ],
+      },
+      {
+        name: "Given to dealers",
+        href: "/dealers",
+        icon: Handshake,
+        children: [
+          { name: "With dealers now", href: "/dealers", icon: Handshake, hint: "Our goods another dealer is holding, and what they owe" },
+          { name: "Give to a dealer", href: "/dealers/new", icon: PlusCircle, hint: "A neighbour collects goods to sell on, pays or brings back later" },
         ],
       },
       { name: "Stock count", href: "/reconciliation", icon: ClipboardCheck },
@@ -246,6 +263,8 @@ export const navGroups: NavGroup[] = [
           { name: "Balance sheet", href: "/accounts/balance-sheet", icon: Scale, hint: "What we own and what we owe" },
           { name: "Profit & loss", href: "/accounts/profit-and-loss", icon: TrendingUp, hint: "What we made, after cost and bills" },
           { name: "Cash flow", href: "/accounts/cash-flow", icon: Wallet, hint: "Where the money came from and went" },
+          { name: "Sales summary", href: "/accounts/sales-summary", icon: ClipboardList, hint: "Sales, returns, payments and gross profit by shop" },
+          { name: "Corrections", href: "/accounts/corrections", icon: Wrench, hint: "Fix records at the source, adjusting entries" },
         ],
       },
       { name: "Reports", href: "/reports", icon: BarChart3 },

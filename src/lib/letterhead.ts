@@ -6,7 +6,9 @@
  * the same fields so a change of address or logo lands everywhere at once.
  */
 
-export const DEFAULT_LOGO = "/brand/ab-mark.jpg"
+import { edition } from "@/lib/edition"
+
+export const DEFAULT_LOGO = edition.defaultLogo
 
 export type LetterheadBrand = {
   name: string
@@ -43,13 +45,13 @@ export type PaperCompany = {
 export function letterheadFromSettings(settings: LetterheadInput): LetterheadBrand {
   const logo = (settings.companyLogo || "").trim()
   return {
-    name: settings.companyName || "Abu Twins",
-    tagline: settings.productName || "Abu Twins Softskills",
-    address: settings.companyAddress || "Iwo Road, Ibadan, Oyo State",
-    phone: settings.companyPhone || "07062454854",
-    email: settings.companyEmail || "hello@abutwins.com",
+    name: settings.companyName || edition.company.name,
+    tagline: settings.productName || edition.company.tagline,
+    address: settings.companyAddress || edition.company.address,
+    phone: settings.companyPhone || edition.company.phone,
+    email: settings.companyEmail || edition.company.email,
     logoSrc: logo.startsWith("data:image/") ? logo : DEFAULT_LOGO,
-    footer: settings.companyFooter || "Thank you for buying from Abu Twins",
+    footer: settings.companyFooter || edition.company.footer,
   }
 }
 

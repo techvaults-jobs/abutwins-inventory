@@ -30,6 +30,9 @@ async function main() {
       where: { productId_branchId: { productId: product.id, branchId: branch.id } },
     })
   )?.quantity ?? null
+  // The guards below write real ledger lines. They are test moves, not stock
+  // that changed, so they are taken out again with the shelf.
+  const checkStarted = new Date()
 
   console.log("\n1. drawStock refuses to push stock negative")
   await prisma.inventory.upsert({
@@ -142,6 +145,9 @@ async function main() {
     check("invoice paid amount rolled back", String(untouched?.paidAmount) === String(before), `got ${untouched?.paidAmount} want ${before}`)
   }
 
+  await prisma.stockMovement.deleteMany({
+    where: { productId: product.id, branchId: branch.id, createdAt: { gte: checkStarted } },
+  })
   if (originalStock === null) {
     await prisma.inventory.deleteMany({
       where: { productId: product.id, branchId: branch.id },

@@ -2,6 +2,7 @@
 
 import { formatSignedBalance } from "@/lib/balance-sign"
 import { revalidatePath } from "next/cache"
+import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { canReachBranch, OTHER_SHOP, resolveWritableShopId, scopeRecord, viewBranchFilter } from "@/lib/branch-scope"
 import { requireUser } from "@/lib/session"
@@ -17,7 +18,13 @@ import { isOpeningStockSupplierName } from "@/lib/upload-purchase"
 import { formatCurrency, generateDocNumber, money } from "@/lib/utils"
 import type { SupplierKind } from "@prisma/client"
 
-export async function getCustomers(search?: string) {
+/**
+ * The customer list. With a period (the picker on Customers & money owed):
+ * bought is the invoices dated in it, paid is the money they handed over in
+ * it, and the balance is what their statement stood at when it ended. With
+ * no period, everything ever and today's balance.
+ */
+export async function getCustomers(search?: string, period?: { start: Date; end: Date } | null) {
   const user = await requireUser()
   const branchId = await viewBranchFilter(user)
   const customers = await prisma.customer.findMany({
@@ -33,20 +40,58 @@ export async function getCustomers(search?: string) {
     },
     orderBy: { updatedAt: "desc" },
   })
+  const ids = customers.map((row) => row.id)
   // What each customer bought and paid, added up by the database rather than
   // by loading every sale they ever made.
-  const totals = customers.length
+  const totals = ids.length
     ? await prisma.sale.groupBy({
         by: ["customerId"],
-        where: { customerId: { in: customers.map((row) => row.id) }, status: "COMPLETED" },
+        where: { customerId: { in: ids }, status: "COMPLETED", ...(period ? { saleDate: { gte: period.start, lt: period.end } } : {}) },
         _sum: { totalAmount: true, paidAmount: true },
+        _count: { _all: true },
       })
     : []
-  const byCustomer = new Map(totals.map((row) => [row.customerId, row._sum]))
+  const byCustomer = new Map(totals.map((row) => [row.customerId, row]))
+
+  if (!period) {
+    return customers.map((row) => ({
+      ...row,
+      purchased: money(byCustomer.get(row.id)?._sum.totalAmount),
+      paid: money(byCustomer.get(row.id)?._sum.paidAmount),
+      salesInPeriod: row._count.sales,
+    }))
+  }
+
+  // Money handed over in the period, on any of their invoices.
+  const [payments, balances] = ids.length
+    ? await Promise.all([
+        prisma.payment.findMany({
+          where: { paidAt: { gte: period.start, lt: period.end }, method: { notIn: ["CREDIT", "CREDIT_NOTE"] }, sale: { customerId: { in: ids }, status: "COMPLETED" } },
+          select: { amount: true, sale: { select: { customerId: true } } },
+        }),
+        // Each statement's last line before the period ended.
+        prisma.ledgerEntry.findMany({
+          where: { customerId: { in: ids }, createdAt: { lt: period.end } },
+          orderBy: [{ customerId: "asc" }, { createdAt: "desc" }],
+          distinct: ["customerId"],
+          select: { customerId: true, balance: true },
+        }),
+      ])
+    : [[], []]
+  const paidBy = new Map<string, number>()
+  for (const row of payments) {
+    const id = row.sale.customerId
+    if (id) paidBy.set(id, (paidBy.get(id) ?? 0) + money(row.amount))
+  }
+  const balanceBy = new Map(balances.map((row) => [row.customerId, money(row.balance)]))
+  const endsToday = period.end > new Date()
   return customers.map((row) => ({
     ...row,
-    purchased: money(byCustomer.get(row.id)?.totalAmount),
-    paid: money(byCustomer.get(row.id)?.paidAmount),
+    // A period running to today ends on today's balance.
+    currentBalance: endsToday ? row.currentBalance : new Prisma.Decimal(balanceBy.get(row.id) ?? 0),
+    purchased: money(byCustomer.get(row.id)?._sum.totalAmount),
+    paid: paidBy.get(row.id) ?? 0,
+    salesInPeriod: byCustomer.get(row.id)?._count._all ?? 0,
   }))
 }
 

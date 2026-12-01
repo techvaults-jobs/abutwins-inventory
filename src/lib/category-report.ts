@@ -18,6 +18,9 @@ import { money } from "@/lib/utils"
 
 /** Money that came in with no bill behind it (collected on account, extras on a replacement). */
 export const NOT_ON_A_BILL = "__not_on_a_bill__"
+/** Matches no row: a section this person's report leaves out. */
+const NOTHING = { id: { in: [] as string[] } }
+
 /** An item whose product carries no category. */
 export const NO_CATEGORY = "__no_category__"
 
@@ -124,12 +127,30 @@ export async function getCategoryReport(args: {
   start: Date
   end: Date
   showCost: boolean
+  /**
+   * What supplier bills came to: bought, sent back, net bought. Wider than
+   * showCost (see canSeeBillValues): the people who load the bills see them.
+   */
+  showBillValues?: boolean
+  /**
+   * Only this person's work (see reportReach): returns they took and money
+   * they received. The sales passed in are already theirs.
+   */
+  userId?: string
+  /** Supplier bills and send-backs, for someone who may open Goods from supplier. Default true. */
+  purchases?: boolean
   /** The period's completed sales, as the report already read them. */
   sales: Array<{ id: string; subtotal: unknown; discount: unknown; totalAmount: unknown }>
 }): Promise<CategoryReport> {
   const shop = args.branchId ? { branchId: args.branchId } : {}
   const window = { gte: args.start, lt: args.end }
   const cost = (value: number) => (args.showCost ? value : 0)
+  const billValue = (value: number) => (args.showCost || args.showBillValues ? value : 0)
+  const own = args.userId ? { userId: args.userId } : {}
+  const takenBy = args.userId
+    ? { OR: [{ receivedByUserId: args.userId }, { receivedByUserId: null, sale: { userId: args.userId } }] }
+    : {}
+  const withPurchases = args.purchases ?? true
 
   const [lines, finishedReturns, payments, legacy, offInvoice, purchases, sendBacks] = await Promise.all([
     args.sales.length
@@ -140,7 +161,7 @@ export async function getCategoryReport(args: {
       : Promise.resolve([]),
     // The same returns as the Sales returns card: refunds and credit notes finished in the period.
     prisma.stockReturn.findMany({
-      where: { ...shop, status: "COMPLETED", outcome: { in: ["REFUND", "CREDIT_NOTE"] }, completedAt: window },
+      where: { ...shop, ...own, status: "COMPLETED", outcome: { in: ["REFUND", "CREDIT_NOTE"] }, completedAt: window },
       select: {
         id: true,
         returnNumber: true,
@@ -159,15 +180,16 @@ export async function getCategoryReport(args: {
     }),
     // The same money as Payments received (see receiptsInWindow), by the day it came in.
     prisma.payment.findMany({
-      where: { paidAt: window, sale: { status: "COMPLETED", ...shop } },
+      where: { paidAt: window, sale: { status: "COMPLETED", ...shop }, ...takenBy },
       select: { saleId: true, amount: true },
     }),
     prisma.sale.findMany({
-      where: { status: "COMPLETED", ...shop, saleDate: window, paidAmount: { gt: 0 }, payments: { none: {} } },
+      where: { status: "COMPLETED", ...shop, ...own, saleDate: window, paidAmount: { gt: 0 }, payments: { none: {} } },
       select: { id: true, paidAmount: true, creditNoteUsed: true },
     }),
     prisma.financeEntry.findMany({
-      where: { ...shop, account: { in: ["CASH", "BANK"] }, createdAt: window, ...offInvoiceMoneyInWhere },
+      // Money with no sale behind it carries no name, so one person's report leaves it out.
+      where: { ...shop, ...(args.userId ? NOTHING : {}), account: { in: ["CASH", "BANK"] }, createdAt: window, ...offInvoiceMoneyInWhere },
       select: { amount: true, description: true },
     }),
     // Supplier bills dated in the period the way the Purchases list dates them:
@@ -176,6 +198,7 @@ export async function getCategoryReport(args: {
     prisma.purchase.findMany({
       where: {
         ...shop,
+        ...(withPurchases ? {} : NOTHING),
         ...payablePurchaseWhere,
         OR: [{ receivedDate: window }, { receivedDate: null, createdAt: window }],
       },
@@ -190,7 +213,7 @@ export async function getCategoryReport(args: {
       },
     }),
     prisma.supplierReturnLine.findMany({
-      where: { ...shop, sentAt: window },
+      where: { ...shop, ...(withPurchases ? {} : NOTHING), sentAt: window },
       select: {
         id: true,
         reference: true,
@@ -340,7 +363,7 @@ export async function getCategoryReport(args: {
       const id = keyOf(item.product)
       const row = buyRow(id)
       row.qtyBought += item.quantity
-      row.bought += cost(money(item.totalAmount))
+      row.bought += billValue(money(item.totalAmount))
       buyLines.push({
         id: item.id,
         categoryId: id,
@@ -351,8 +374,8 @@ export async function getCategoryReport(args: {
         shop: bill.branch.code,
         item: itemName(item.product),
         qty: item.quantity,
-        unitCost: cost(money(item.costPrice)),
-        total: cost(money(item.totalAmount)),
+        unitCost: billValue(money(item.costPrice)),
+        total: billValue(money(item.totalAmount)),
       })
     }
   }
@@ -361,7 +384,7 @@ export async function getCategoryReport(args: {
     const id = keyOf(line.product)
     const row = buyRow(id)
     row.qtySentBack += 1
-    row.sentBack += cost(money(line.cost))
+    row.sentBack += billValue(money(line.cost))
     sendBackLines.push({
       id: line.id,
       categoryId: id,
@@ -372,7 +395,7 @@ export async function getCategoryReport(args: {
       shop: line.branch.code,
       item: itemName(line.product),
       unit: line.imei.imei1,
-      cost: cost(money(line.cost)),
+      cost: billValue(money(line.cost)),
     })
   }
   // Sold beside bought, for every category that bought or sold anything.

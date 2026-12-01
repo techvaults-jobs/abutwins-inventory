@@ -13,6 +13,7 @@
  * arithmetic — not that every figure was typed correctly.
  */
 import { PrismaClient } from "@prisma/client"
+import { findLedgerGaps, type LedgerGap } from "../src/lib/stock-ledger"
 import { watDayKey } from "../src/lib/lagos-day"
 
 const prisma = new PrismaClient()
@@ -209,19 +210,17 @@ async function main() {
 
   // ---- 4. The stock ledger explains the shelf ---------------------------
   section("4. The stock ledger")
-  const moves = await prisma.stockMovement.groupBy({
-    by: ["productId", "branchId"],
-    where: { branchId: { in: ids } },
-    _sum: { quantity: true },
-  })
-  console.log(`  ${moves.length} product/shop pair(s) have movement history`)
-  const noHistory = shelves.filter(
-    (row) => row.quantity > 0 && !moves.some((m) => m.productId === row.productId && m.branchId === row.branchId)
-  ).length
-  if (noHistory > 0) {
+  const ledger = await findLedgerGaps(prisma, ids)
+  const productName = new Map(shelves.map((row) => [row.productId, row.product.name]))
+  const gapLine = (row: LedgerGap) =>
+    `${productName.get(row.productId) ?? row.productId} at ${shopName.get(row.branchId)}: shelf ${row.shelf}, moves add up to ${row.ledger} (${row.gap > 0 ? "+" : ""}${row.gap})`
+  // A shelf born after the ledger was switched on must be explained in full.
+  // Any gap there is stock that changed with nobody saying why.
+  verdict("every shelf equals the sum of its stock moves", ledger.unexplained.map(gapLine))
+  if (ledger.carriedIn.length > 0) {
     console.log(
-      `  NOTE  ${noHistory} shelf row(s) hold stock with no ledger line. Expected for stock\n` +
-        `        that was already on the shelf before the ledger was added.`
+      `  NOTE  ${ledger.carriedIn.length} shelf row(s) held stock before the ledger was added, so their\n` +
+        `        starting figure was never written down. A stock count gives them one.`
     )
   }
 

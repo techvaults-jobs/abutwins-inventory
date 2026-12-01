@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { requireUser } from "@/lib/session"
 import { canManageFinance, canSeeAllBranches, canSeeCost, canSell, isShopOwner, scopedBranchId } from "@/lib/rbac"
 import { can } from "@/lib/permissions"
+import { reservedPiecesOnTransfer } from "@/lib/transfer-reserve"
 import { getAppSettings, lowStockLimit } from "@/lib/settings"
 import { letterheadFromSettings } from "@/lib/letterhead"
 import { formatCurrency, generateDocNumber, money } from "@/lib/utils"
@@ -20,6 +21,7 @@ import { belowCost, blindTillPrices, discountOff, sellFloor, type PriceBasis } f
 import { readPriceApproval } from "@/lib/price-approval"
 import { dueAfterReturns, returnedValueBySale } from "@/lib/returned-value"
 import { isWatDayKey, watBounds } from "@/lib/lagos-day"
+import { alertWatchers } from "@/lib/audit"
 
 /** Bank tenders before cash, so trimming an over-typed payment comes off the cash (the change). */
 function bankFirst<T extends { method: string }>(tenders: T[]) {
@@ -90,6 +92,7 @@ export async function getPosLookups() {
         brand: true,
         category: true,
         inventory: branchId ? { where: { branchId } } : true,
+        packs: { select: { name: true, units: true }, orderBy: { units: "desc" } },
         _count: { select: { imeiRecords: true } },
       },
       orderBy: { name: "asc" },
@@ -148,6 +151,7 @@ export async function getPosLookups() {
       storage: product.storage,
       condition: product.condition,
       color: product.color,
+      packs: product.packs,
     })),
     customers: customers.map((customer) => ({
       id: customer.id,
@@ -315,6 +319,7 @@ export async function searchTillStock(query: string, branchId?: string) {
     storage?: string | null
     condition?: string | null
     color?: string | null
+    packs?: Array<{ name: string; units: number }>
   }> }
   const shopGate = await resolveWritableShopId(user, branchId)
   if ("error" in shopGate) return { error: shopGate.error }
@@ -361,6 +366,7 @@ export async function searchTillStock(query: string, branchId?: string) {
         brand: true,
         category: true,
         inventory: { where: { branchId: shop } },
+        packs: { select: { name: true, units: true }, orderBy: { units: "desc" } },
       },
       take: 24,
     }),
@@ -419,6 +425,7 @@ export async function searchTillStock(query: string, branchId?: string) {
       storage: product.storage,
       condition: product.condition,
       color: product.color,
+      packs: product.packs,
     }))
 
   return { imeis, accessories }
@@ -503,6 +510,8 @@ export async function checkoutSale(input: {
   priceApproval?: string
   /** The price request that approval came from, so it can be marked used. */
   priceRequestId?: string
+  /** Sold now, collected later: the goods stay in the shop for the buyer. */
+  collectLater?: boolean
   items: Array<{
     productId: string
     imeiId?: string
@@ -759,6 +768,16 @@ export async function checkoutSale(input: {
       return { error: `${productById.get(productId)?.name ?? "This item"} does not have enough units at this branch.` }
     }
   }
+  const promised = await reservedPiecesOnTransfer(prisma, saleShopId, [...wantByProduct.keys()])
+  for (const [productId, wanted] of wantByProduct) {
+    const held = promised.get(productId) ?? 0
+    const free = (stockByProduct.get(productId)?.quantity ?? 0) - held
+    if (held > 0 && wanted > free) {
+      return {
+        error: `${productById.get(productId)?.name ?? "This item"}: ${held} of the shelf are on a shop-to-shop transfer waiting for an answer, so only ${Math.max(0, free)} can be sold.`,
+      }
+    }
+  }
 
   // A phone scanned onto two lines of the same cart would otherwise be claimed
   // twice and sold once.
@@ -924,6 +943,9 @@ export async function checkoutSale(input: {
   if (due > 0 && !input.customerId) {
     return { error: "A credit sale or part payment needs a buyer name. A walk-in must pay everything now." }
   }
+  if (input.collectLater && !input.customerId) {
+    return { error: "Goods kept for the buyer to collect later need the buyer's name, so the shop knows who to hand them to." }
+  }
 
   if (input.customerId && due > 0) {
     const customer = await prisma.customer.findUnique({ where: { id: input.customerId } })
@@ -952,6 +974,7 @@ export async function checkoutSale(input: {
           customerId: input.customerId || null,
           saleType: input.wholesale ? "WHOLESALE" : "RETAIL",
           isWholesale: Boolean(input.wholesale),
+          collectLater: Boolean(input.collectLater),
           status: "COMPLETED",
           subtotal: grossTotal.toFixed(2),
           discount: orderDiscount.toFixed(2),
@@ -1159,6 +1182,7 @@ export async function checkoutSale(input: {
             paid,
             ...(creditUse > 0 ? { creditNoteUsed: creditUse } : {}),
             method,
+            ...(input.collectLater ? { collectLater: true } : {}),
             ...(orderDiscount > 0
               ? { orderDiscount, discountReason: discountReason || null }
               : {}),
@@ -1542,11 +1566,21 @@ export async function collectInvoicePayment(formData: FormData) {
   }
 
   const amount = tenders.reduce((sum, row) => sum + row.amount, 0)
-  if (!saleId || amount <= 0) return { error: "Enter the amount collected in cash, bank, or both." }
+  // A discount agreed after the sale: the customer met the CEO and settled for
+  // less than the invoice. It takes the invoice down (the sale was worth less),
+  // not the money: nothing comes into the till or the bank for it.
+  const discount = Math.max(0, Math.round(Number(formData.get("discountAmount") || 0) || 0))
+  const discountReason = String(formData.get("discountReason") || "").trim()
+  if (!saleId || (amount <= 0 && discount <= 0)) {
+    return { error: "Enter the amount collected in cash, bank, or both, or the discount given." }
+  }
+  if (discount > 0 && discountReason.length < 4) {
+    return { error: "Say who agreed the discount and why, for example: Abu agreed by phone, customer paid early." }
+  }
 
   const sale = await prisma.sale.findUnique({
     where: { id: saleId },
-    select: { id: true, status: true, branchId: true, customerId: true, invoiceNumber: true, totalAmount: true, paidAmount: true },
+    select: { id: true, status: true, branchId: true, customerId: true, invoiceNumber: true, totalAmount: true, paidAmount: true, discountReason: true },
   })
   if (!sale) return { error: "We could not find that sale." }
   if (!(await canReachBranch(user, sale.branchId))) return { error: OTHER_SHOP }
@@ -1579,12 +1613,75 @@ export async function collectInvoicePayment(formData: FormData) {
       // banked two payments but the invoice only recorded one.
       const fresh = await tx.sale.findUnique({
         where: { id: saleId },
-        select: { totalAmount: true, paidAmount: true },
+        select: { totalAmount: true, paidAmount: true, discount: true },
       })
       if (!fresh) throw new ConflictError("We could not find that sale.")
-      const due = dueAfterReturns(fresh, returned)
-      if (due <= 0) {
+      const owedBefore = dueAfterReturns(fresh, returned)
+      if (owedBefore <= 0) {
         throw new ConflictError(`${sale.invoiceNumber} was settled while you were typing. Nothing is owed on it now.`)
+      }
+      if (discount > owedBefore + 0.005) {
+        throw new ConflictError(
+          `Only ${formatCurrency(owedBefore)} is owed on ${sale.invoiceNumber}. A discount cannot be more than what is still owed.`
+        )
+      }
+      if (discount > 0) {
+        // Only over the figures read above, so a collection or a correction
+        // made in the meantime is not written over.
+        const reasonLine = `Discount ${formatCurrency(discount)} on collection: ${discountReason}`
+        const lowered = await tx.sale.updateMany({
+          where: { id: sale.id, totalAmount: fresh.totalAmount, paidAmount: fresh.paidAmount },
+          data: {
+            discount: (money(fresh.discount) + discount).toFixed(2),
+            totalAmount: (money(fresh.totalAmount) - discount).toFixed(2),
+            discountReason: sale.discountReason ? `${sale.discountReason}\n${reasonLine}` : reasonLine,
+          },
+        })
+        if (lowered.count !== 1) {
+          throw new ConflictError(`${sale.invoiceNumber} changed while you were typing. Open it again to see what is still owed.`)
+        }
+        if (sale.customerId) {
+          const after = await shiftCustomerBalance(tx, sale.customerId, -discount)
+          await tx.ledgerEntry.create({
+            data: {
+              customerId: sale.customerId,
+              type: "DISCOUNT",
+              amount: (-discount).toFixed(2),
+              balance: money(after.currentBalance).toFixed(2),
+              reference: sale.invoiceNumber,
+              description: `Discount on ${sale.invoiceNumber}: ${discountReason}`,
+            },
+          })
+        }
+      }
+      const due = money(owedBefore - discount)
+      const bankTyped = tenders.filter((row) => row.method === "TRANSFER").reduce((sum, row) => sum + row.amount, 0)
+      if (due <= 0.005 && bankTyped > 0) {
+        throw new ConflictError(
+          `The discount clears all that was owed on ${sale.invoiceNumber}, so no bank money can be taken on it. Clear the bank box, or make the discount smaller.`
+        )
+      }
+      if (amount <= 0 || due <= 0.005) {
+        // Nothing to take, or the discount cleared it all.
+        if (due <= 0.005) {
+          const settled = await tx.sale.findUnique({ where: { id: sale.id }, select: { payments: { select: { method: true } } } })
+          const channels = new Set((settled?.payments ?? []).map((row) => (row.method === "CASH" ? "CASH" : "TRANSFER")))
+          const method: PaymentMethod = channels.size > 1 ? "SPLIT_PAYMENT" : channels.has("CASH") ? "CASH" : channels.size ? "TRANSFER" : "CREDIT"
+          if (method !== "CREDIT") await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method } })
+        }
+        await tx.auditLog.create({
+          data: {
+            userId: user.id,
+            action: "UPDATE",
+            entityType: "Sale",
+            entityId: sale.invoiceNumber,
+            oldValue: JSON.stringify({ total: money(fresh.totalAmount), owed: owedBefore }),
+            newValue: JSON.stringify({ discount, reason: discountReason, total: money(fresh.totalAmount) - discount, owed: due, collected: 0 }),
+            branchId: sale.branchId,
+            risk: "HIGH",
+          },
+        })
+        return { collected: 0 }
       }
       // Bank money past what is owed cannot be handed back as change (see collectPayment).
       const bankIn = tenders.filter((row) => row.method === "TRANSFER").reduce((sum, row) => sum + row.amount, 0)
@@ -1658,8 +1755,15 @@ export async function collectInvoicePayment(formData: FormData) {
           action: "CREATE",
           entityType: "Payment",
           entityId: sale.invoiceNumber,
-          newValue: JSON.stringify({ collected, tenders: applied, bankAccountId, itemsUntouched: true }),
+          newValue: JSON.stringify({
+            collected,
+            tenders: applied,
+            bankAccountId,
+            itemsUntouched: true,
+            ...(discount > 0 ? { discount, discountReason, totalBefore: money(fresh.totalAmount) } : {}),
+          }),
           branchId: sale.branchId,
+          ...(discount > 0 ? { risk: "HIGH" as const } : {}),
         },
       })
       return { collected }
@@ -1668,12 +1772,32 @@ export async function collectInvoicePayment(formData: FormData) {
 
   if ("error" in posted) return { error: posted.error }
 
+  // The CEO agrees a discount; whoever records it is not always the CEO. The
+  // owners and the books hear of every one, so a discount nobody agreed is seen.
+  if (discount > 0 && user.role !== "CEO") {
+    try {
+      await alertWatchers(
+        "Discount given on a credit sale",
+        `${user.name || user.email} took ${formatCurrency(discount)} off ${sale.invoiceNumber}. Reason: ${discountReason}`,
+        `/sales/${sale.id}`
+      )
+    } catch {
+      // The discount is written. A failed alert must not report it as failed.
+    }
+  }
+
   revalidatePath("/sales")
   revalidatePath(`/sales/${sale.id}`)
   if (sale.customerId) revalidatePath(`/customers/${sale.customerId}`)
   revalidatePath("/finance")
   revalidatePath("/dashboard")
-  return { success: true, message: takenMessage(posted.data.collected, amount) }
+  if (discount > 0) {
+    revalidatePath("/reports")
+    revalidatePath("/profits")
+  }
+  const taken = posted.data.collected > 0 || amount > 0 ? takenMessage(posted.data.collected, amount) : ""
+  const off = discount > 0 ? `${formatCurrency(discount)} discount taken off the invoice.` : ""
+  return { success: true, message: [taken, off].filter(Boolean).join(" ") }
 }
 
 export async function attachSaleCustomer(formData: FormData) {
@@ -2195,4 +2319,77 @@ export async function changeSalePhone(formData: FormData) {
 
   for (const path of [`/sales/${sale.id}`, "/sales", "/imei", "/inventory", "/pos", "/profits", "/reports"]) revalidatePath(path)
   return { success: true, message: `${right.imei1} is now on ${sale.invoiceNumber}. ${wrong.imei1} is back In shop.` }
+}
+
+/**
+ * The buyer (or their rider) came for goods paid for earlier. Only the
+ * hand-over is written: the stock left the shelf at the sale and the money is
+ * on the invoice, so neither moves again. Guarded, so two people pressing at
+ * once hand it over once.
+ */
+export async function handOverSale(formData: FormData) {
+  const user = await requireUser()
+  if (!(await canSell(user.role))) return { error: "You are not allowed to hand goods over. Ask the main admin." }
+  const saleId = String(formData.get("saleId") || "")
+  const collectedBy = String(formData.get("collectedBy") || "").trim().slice(0, 120)
+  const sale = await prisma.sale.findUnique({
+    where: { id: saleId },
+    select: { id: true, invoiceNumber: true, branchId: true, status: true, collectLater: true, handedOverAt: true, customer: { select: { name: true } } },
+  })
+  if (!sale || !(await canReachBranch(user, sale.branchId))) return { error: "We could not find that sale." }
+  if (!sale.collectLater) return { error: "This sale was handed over at the till." }
+  if (sale.status !== "COMPLETED") return { error: "This sale is not finished, so there is nothing to hand over." }
+  const to = collectedBy || sale.customer?.name || "The buyer"
+  const { count } = await prisma.sale.updateMany({
+    where: { id: sale.id, handedOverAt: null },
+    data: { handedOverAt: new Date(), handedOverById: user.id, handedOverTo: to },
+  })
+  if (count !== 1) return { error: `${sale.invoiceNumber} was already handed over.` }
+  await prisma.auditLog.create({
+    data: {
+      userId: user.id,
+      action: "UPDATE",
+      entityType: "Sale",
+      entityId: sale.invoiceNumber,
+      newValue: JSON.stringify({ handedOverTo: to }),
+      branchId: sale.branchId,
+    },
+  })
+  revalidatePath("/sales")
+  revalidatePath(`/sales/${sale.id}`)
+  revalidatePath("/dashboard")
+  revalidatePath("/imei")
+  return { success: true }
+}
+
+/** Paid-for goods still in the shop, waiting for their buyer, oldest first. */
+export async function getAwaitingPickup() {
+  const user = await requireUser()
+  if (!(await can(user.role, "view.sales"))) return []
+  const shop = await viewBranchFilter(user)
+  const rows = await prisma.sale.findMany({
+    where: { collectLater: true, handedOverAt: null, status: "COMPLETED", ...(shop ? { branchId: shop } : {}) },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      saleDate: true,
+      totalAmount: true,
+      paidAmount: true,
+      branch: { select: { code: true } },
+      customer: { select: { name: true, phone: true } },
+      items: { select: { quantity: true, product: { select: { name: true } } } },
+    },
+    orderBy: { saleDate: "asc" },
+    take: 100,
+  })
+  return rows.map((row) => ({
+    id: row.id,
+    invoiceNumber: row.invoiceNumber,
+    saleDate: row.saleDate.toISOString(),
+    shop: row.branch.code,
+    buyer: row.customer?.name ?? "",
+    phone: row.customer?.phone ?? "",
+    items: row.items.map((item) => `${item.quantity > 1 ? `${item.quantity} × ` : ""}${item.product.name}`).join(", "),
+    owed: Math.max(0, money(row.totalAmount) - money(row.paidAmount)),
+  }))
 }

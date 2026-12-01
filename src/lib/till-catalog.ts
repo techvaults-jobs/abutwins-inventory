@@ -38,6 +38,8 @@ export type TillProduct = {
   storage?: string | null
   condition?: string | null
   color?: string | null
+  /** Named numbers of pieces ("Carton of 12"). Adding one adds that many pieces. */
+  packs?: Array<{ name: string; units: number }>
 }
 
 export type TillCustomer = {

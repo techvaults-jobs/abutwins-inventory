@@ -1,6 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { edition } from "@/lib/edition"
 import {
   FaultClass,
   PaymentMethod,
@@ -16,6 +17,7 @@ import { requireUser } from "@/lib/session"
 import { writeAudit } from "@/lib/audit"
 import { canApprove, canChangeCost, canManageFinance, canSeeAllBranches, canSendToSupplier, isShopOwner, scopedBranchId } from "@/lib/rbac"
 import { can } from "@/lib/permissions"
+import { reservedPiecesOnTransfer } from "@/lib/transfer-reserve"
 import { formatCurrency, generateDocNumber, money } from "@/lib/utils"
 import { shopError } from "@/lib/shop-speak"
 import { canReachBranch, OTHER_SHOP, resolveWritableShopId, viewBranchFilter } from "@/lib/branch-scope"
@@ -388,7 +390,7 @@ export async function createPurchase(formData: FormData) {
   const supplier = await prisma.supplier.findUnique({ where: { id: supplierId } })
   if (!supplier) return { error: "Pick a supplier from the list." }
   if (supplier.kind === "NEIGHBOR") {
-    return { error: "A neighboring shop is not a supplier carton." }
+    return { error: "Goods from a neighbouring shop are already in your hands. Put them on Upload stock, Supplier bill, with that shop as the supplier." }
   }
 
   const originCountry = String(formData.get("originCountry") || "").trim() || supplier.country
@@ -1873,10 +1875,11 @@ async function applyReturn(user: Awaited<ReturnType<typeof requireUser>>, formDa
   // Money going back to a customer leaves by bank, from a named account: safer
   // than cash from the till, and it is how most refunds are paid anyway.
   const bankAccountId = String(formData.get("bankAccountId") || "").trim()
-  const refundBank = bankAccountId
+  const refundCash = bankAccountId === "CASH"
+  const refundBank = bankAccountId && !refundCash
     ? await prisma.bankAccount.findFirst({ where: { id: bankAccountId, isActive: true } })
     : null
-  if (bankAccountId && !refundBank) return { error: "That bank account is no longer on the list. Pick another." }
+  if (bankAccountId && !refundCash && !refundBank) return { error: "That bank account is no longer on the list. Pick another." }
   const bankLabel = refundBank ? `${refundBank.bankName} ${refundBank.accountNumber}` : ""
   let replacementImeiId = record.replacementImeiId || String(formData.get("replacementImeiId") || "").trim() || null
   const typedImei = String(formData.get("replacementImei") || "").replace(/[\s-]/g, "").trim()
@@ -1901,7 +1904,11 @@ async function applyReturn(user: Awaited<ReturnType<typeof requireUser>>, formDa
     const asked = money(record.returnValue) || money(record.refundAmount) || (record.imei ? money(record.imei.product.sellingPrice) : 0)
     const earlier = sale ? await earlierReturnMoney(prisma, sale.id, record.id) : { value: 0, cashOut: 0 }
     const refundOut = refundSplit({ asked, outcome: record.outcome, sale, earlier }).cashOut
-    if (refundOut > 0 && !refundBank) return { error: "Pick the bank account the refund is paid from." }
+    if (refundOut > 0 && !refundBank && !refundCash) return { error: "Pick Cash or the bank account the refund is paid from." }
+    if (refundOut > 0 && refundCash) {
+      const cashGate = await assertCashAvailable(record.branchId, refundOut)
+      if (!cashGate.ok) return { error: cashGate.error }
+    }
   }
   if (record.outcome === "REPLACEMENT") {
     // A replacement chosen now has no agreed balance yet: it is the unit's price
@@ -1913,7 +1920,11 @@ async function applyReturn(user: Awaited<ReturnType<typeof requireUser>>, formDa
       balance = unit ? money(unit.product.sellingPrice) - returnValue : 0
     }
     const payBackNow = paidTyped ? Math.min(Math.max(0, paidAmount), Math.max(-balance, 0)) : Math.max(-balance, 0)
-    if (payBackNow > 0 && !refundBank) return { error: "Pick the bank account the difference is paid back from." }
+    if (payBackNow > 0 && !refundBank && !refundCash) return { error: "Pick Cash or the bank account the difference is paid back from." }
+    if (payBackNow > 0 && refundCash) {
+      const cashGate = await assertCashAvailable(record.branchId, payBackNow)
+      if (!cashGate.ok) return { error: cashGate.error }
+    }
   }
 
   try {
@@ -1959,6 +1970,7 @@ async function applyReturn(user: Awaited<ReturnType<typeof requireUser>>, formDa
         typed: money(record.returnValue) || money(record.refundAmount) || (record.imei ? money(record.imei.product.sellingPrice) : 0),
         sale,
         refundBank: refundBank ? { id: refundBank.id, label: bankLabel } : null,
+        refundCash,
       })
     }
 
@@ -2291,6 +2303,7 @@ async function settleReturnMoney(
     typed: number
     sale: (NonNullable<Parameters<typeof refundSplit>[0]["sale"]> & { id: string; invoiceNumber: string }) | null
     refundBank: { id: string; label: string } | null
+    refundCash?: boolean
   }
 ) {
   // What is returned first cancels what the customer still owes on that
@@ -2343,7 +2356,7 @@ async function settleReturnMoney(
         amount: (-cashOut).toFixed(2),
         balance: next.toFixed(2),
         reference: args.returnNumber,
-        description: `Refund paid to the customer by bank${invoiceRef}. Does not change what they owe`,
+        description: `Refund paid to the customer by ${args.refundCash ? "cash" : "bank"}${invoiceRef}. Does not change what they owe`,
       },
     })
   }
@@ -2381,11 +2394,11 @@ async function settleReturnMoney(
     await tx.financeEntry.create({
       data: {
         branchId: args.branchId,
-        account: "BANK",
+        account: args.refundCash ? "CASH" : "BANK",
         type: "EXPENSE",
         amount: cashOut.toFixed(2),
         reference: args.returnNumber,
-        description: `Refund to ${args.customerName} from ${args.refundBank?.label ?? "the bank"}`,
+        description: `Refund to ${args.customerName} from ${args.refundCash ? "cash" : args.refundBank?.label ?? "the bank"}`,
         bankAccountId: args.refundBank?.id ?? null,
       },
     })
@@ -2451,11 +2464,15 @@ export async function undoReturnSendBack(formData: FormData) {
   let refundBank: { id: string; label: string } | null = null
   if (nextOutcome === "REFUND" && split.cashOut > 0.005) {
     const bankId = String(formData.get("bankAccountId") || "")
-    if (!bankId) return { error: "Pick the bank account the refund is paid from." }
+    if (bankId === "CASH") {
+      const cashGate = await assertCashAvailable(record.branchId, split.cashOut)
+      if (!cashGate.ok) return { error: cashGate.error }
+    } else if (bankId) {
     const bank = await prisma.bankAccount.findFirst({ where: { id: bankId, isActive: true }, select: { id: true, bankName: true, accountNumber: true, branchId: true } })
     if (!bank) return { error: "That bank account is no longer on the list. Pick another." }
     if (!(await canReachBranch(user, bank.branchId))) return { error: OTHER_SHOP }
     refundBank = { id: bank.id, label: `${bank.bankName} ${bank.accountNumber}` }
+    } else return { error: "Pick Cash or the bank account the refund is paid from." }
   }
 
   try {
@@ -2482,6 +2499,7 @@ export async function undoReturnSendBack(formData: FormData) {
         typed: split.value,
         sale,
         refundBank,
+        refundCash: String(formData.get("bankAccountId") || "") === "CASH",
       })
 
       // Take back what the send-back did to the supplier's money.
@@ -3626,7 +3644,7 @@ async function submitTransfer(formData: FormData): Promise<TransferOutcome> {
   const fromBranchId = String(formData.get("fromBranchId") || "")
   const toBranchId = String(formData.get("toBranchId") || "")
   if (!fromBranchId || !toBranchId) return { error: "Pick the sending shop and the receiving shop." }
-  if (fromBranchId === toBranchId) return { error: "Choose two different Abu Twins shops." }
+  if (fromBranchId === toBranchId) return { error: `Choose two different ${edition.id === "stockvaults" ? "" : "Abu Twins "}shops.` }
 
   const scoped = await scopedBranchId(user.role, user.branchId)
   if (scoped && fromBranchId !== scoped) return { error: "You can only send from your own shop." }
@@ -3831,25 +3849,15 @@ async function submitTransfer(formData: FormData): Promise<TransferOutcome> {
     select: { productId: true, quantity: true },
   })
   const heldByProduct = new Map(sendingStock.map((row) => [row.productId, row.quantity]))
-  // Pieces on a transfer still waiting for the other shop stay on this shelf
-  // until it is accepted, but they are already promised. The same cords could
-  // be put on a second transfer, and the second acceptance then failed.
-  const promised = accessoryQty.size
-    ? await prisma.transferItem.groupBy({
-        by: ["productId"],
-        where: { productId: { in: [...accessoryQty.keys()] }, transfer: { fromBranchId, status: "PENDING" } },
-        _sum: { quantity: true },
-      })
-    : []
-  const promisedByProduct = new Map(promised.map((row) => [row.productId, row._sum.quantity ?? 0]))
+  // Pieces already promised to a waiting transfer cannot be promised again.
+  const promised = await reservedPiecesOnTransfer(prisma, fromBranchId, [...accessoryQty.keys()])
   for (const [productId, quantity] of qtyByProduct) {
-    const held = heldByProduct.get(productId) ?? 0
-    const onTransfers = promisedByProduct.get(productId) ?? 0
-    if (held - onTransfers < quantity) {
+    const free = (heldByProduct.get(productId) ?? 0) - (promised.get(productId) ?? 0)
+    if (free < quantity) {
       const product = products.find((row) => row.id === productId)
       return {
-        error: onTransfers
-          ? `${product?.name ?? "This item"}: ${held} at the sending shop, ${onTransfers} already on transfers waiting for the other shop. Only ${Math.max(0, held - onTransfers)} can be sent.`
+        error: promised.get(productId)
+          ? `${product?.name ?? "This item"}: only ${Math.max(0, free)} are free. ${promised.get(productId)} are already on a transfer waiting for an answer.`
           : `${product?.name ?? "This item"} does not have ${quantity} In shop at the sending shop.`,
       }
     }

@@ -8,7 +8,7 @@ import { formatLagosStamp } from "@/lib/lagos-day"
 import { letterheadFromCompany } from "@/lib/letterhead"
 import { drawPdfLetterhead, drawPdfPaperFooter, loadLogoDataUrl } from "@/lib/pdf-letterhead"
 import type { ReportsPack } from "@/lib/reports-pack"
-import { reportsKpis, shopActuals } from "@/lib/reports-pack"
+import { reportShows, reportsKpis, shopActuals } from "@/lib/reports-pack"
 import { groupOwedHouses } from "@/lib/purchase-money"
 
 const NAVY: [number, number, number] = [0, 27, 206]
@@ -153,6 +153,8 @@ export function ReportsPdfButton({ data }: { data: ReportsPack }) {
         })
       }
 
+      const shows = reportShows(data)
+      if (shows.customers) {
       section("Customers who still owe us")
       if (data.debtors.length === 0) {
         row("Nobody owes us money right now", "")
@@ -161,7 +163,9 @@ export function ReportsPdfButton({ data }: { data: ReportsPack }) {
           row(`${item.name}  ·  ${item.shop}`, formatPdfMoney(item.amount), index % 2 ? PAPER : undefined)
         })
       }
+      }
 
+      if (shows.suppliers) {
       section("Still owed to suppliers")
       if (data.creditors.length === 0) {
         row("Nothing is owed to suppliers", "")
@@ -188,6 +192,9 @@ export function ReportsPdfButton({ data }: { data: ReportsPack }) {
         })
       }
 
+      }
+
+      if (shows.purchases) {
       section("Returns to suppliers")
       if (!(data.supplierReturns ?? []).length) {
         row("Nothing was sent back to a supplier in this period", "")
@@ -201,6 +208,9 @@ export function ReportsPdfButton({ data }: { data: ReportsPack }) {
         })
       }
 
+      }
+
+      if (shows.stock) {
       section("Low stock warning")
       if (data.lowStock.length === 0) {
         row("No items below the low-stock warning", "")
@@ -208,6 +218,7 @@ export function ReportsPdfButton({ data }: { data: ReportsPack }) {
         data.lowStock.forEach((item, index) => {
           row(`${item.product}  ·  ${item.shop}`, `${item.quantity} / min ${item.min}`, index % 2 ? PAPER : undefined)
         })
+      }
       }
 
       y += 4

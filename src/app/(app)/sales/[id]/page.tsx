@@ -3,7 +3,7 @@ import { notFound } from "next/navigation"
 import { reverseInvoicePayment } from "@/app/actions/access"
 import { cancelSale } from "@/app/actions/corrections"
 import { CancelRecordCard } from "@/components/cancel-record-card"
-import { attachSaleCustomer, collectInvoicePayment, getSale } from "@/app/actions/sales"
+import { attachSaleCustomer, collectInvoicePayment, getSale, handOverSale } from "@/app/actions/sales"
 import { getAppSettings } from "@/lib/settings"
 import { letterheadFromSettings } from "@/lib/letterhead"
 import { getCustomers } from "@/app/actions/parties"
@@ -87,6 +87,7 @@ export default async function SaleDetailPage({
       color: item.product.color,
     })),
     total: money(sale.totalAmount),
+    discount: money(sale.discount),
     paid: money(sale.paidAmount),
     creditNoteUsed: money(sale.creditNoteUsed),
     method: statusLabel(sale.paymentMethod),
@@ -148,9 +149,43 @@ export default async function SaleDetailPage({
           {cancelNote ? <p className="mt-1">{cancelNote}</p> : null}
         </div>
       ) : (
-        <div className="rounded-lg border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning print:hidden">
-          Staff cannot edit items, IMEIs, or prices on this sale. Collect any remaining money below. Only the CEO or the main admin can correct a price or cancel the sale.
-        </div>
+        <>
+          {/* Paid for and handed over are separate facts: show the second one. */}
+          {sale.collectLater ? (
+            sale.handedOverAt ? (
+              <div className="rounded-lg border border-success/30 bg-success-soft px-4 py-3 text-sm text-success print:hidden">
+                <span className="font-semibold">Handed over</span> to {sale.handedOverTo ?? "the buyer"} on {formatDateTime(sale.handedOverAt)}.
+              </div>
+            ) : sale.status === "COMPLETED" ? (
+              <div className="flex flex-col gap-3 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between print:hidden">
+                <div className="text-info">
+                  <p className="font-semibold">Waiting in the shop for {sale.customer?.name ?? "the buyer"}</p>
+                  <p className="text-xs">Sold and off the shelf. Hand it over when they or their rider come.</p>
+                </div>
+                <ActionForm
+                  action={handOverSale}
+                  submit="Hand over"
+                  pendingLabel="Saving"
+                  buttonClassName=""
+                  className="flex flex-wrap items-center gap-2"
+                  successMessage="Handed over"
+                  confirmModal={{
+                    title: `Hand ${sale.invoiceNumber} over?`,
+                    description: "Only do this when the goods leave the shop. It cannot be undone.",
+                    confirmLabel: "Yes, they have it",
+                    tone: "info",
+                  }}
+                >
+                  <input type="hidden" name="saleId" value={sale.id} />
+                  <Input name="collectedBy" placeholder="Collected by (if not the buyer)" aria-label="Collected by" className="h-9 w-56 bg-card" />
+                </ActionForm>
+              </div>
+            ) : null
+          ) : null}
+          <div className="rounded-lg border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning print:hidden">
+            Staff cannot edit items, IMEIs, or prices on this sale. Collect any remaining money below. Only the CEO or the main admin can correct a price typed wrong or cancel the sale.
+          </div>
+        </>
       )}
       <div className="grid gap-4 md:grid-cols-3 print:hidden">
         <div className="surface-card p-5">
@@ -179,6 +214,9 @@ export default async function SaleDetailPage({
             of {formatCurrency(money(sale.totalAmount))}
             {due > 0 ? ` · still due ${formatCurrency(due)}` : " · settled"}
           </p>
+          {money(sale.discount) > 0 ? (
+            <p className="text-sm text-muted-foreground">{formatCurrency(money(sale.discount))} discount given on it</p>
+          ) : null}
           {money(sale.creditNoteUsed) > 0 ? (
             <p className="text-sm text-muted-foreground">
               {formatCurrency(money(sale.creditNoteUsed))} of it from the buyer&apos;s credit note, not money
@@ -348,9 +386,10 @@ export default async function SaleDetailPage({
       {due > 0 && sale.customerId ? (
         <div className="surface-card p-5 print:hidden">
           <h3 className="mb-3 font-semibold">Collect the rest of the money</h3>
+          <p className="-mt-2 mb-3 text-sm text-muted-foreground">Still owed: {formatCurrency(due)}</p>
           <ActionForm action={collectInvoicePayment} submit="Save this payment" className="grid gap-3 md:grid-cols-1 md:items-end">
             <input type="hidden" name="saleId" value={sale.id} />
-            <CollectMoneyFields banks={banks} defaultAmount={due} allowSplit />
+            <CollectMoneyFields banks={banks} defaultAmount={due} allowSplit allowDiscount />
           </ActionForm>
         </div>
       ) : null}

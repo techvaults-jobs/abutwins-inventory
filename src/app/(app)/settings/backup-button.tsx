@@ -1,6 +1,7 @@
 "use client"
 
 import { toast } from "sonner"
+import { edition } from "@/lib/edition"
 import { exportShopBackup } from "@/app/actions/account"
 import { Button } from "@/components/ui/button"
 import { watDayKey } from "@/lib/lagos-day"
@@ -21,7 +22,7 @@ export function BackupButton() {
         const url = URL.createObjectURL(blob)
         const link = document.createElement("a")
         link.href = url
-        link.download = `abutwins-backup-${watDayKey()}.json`
+        link.download = `${edition.id}-backup-${watDayKey()}.json`
         link.click()
         URL.revokeObjectURL(url)
         toast.success("Backup downloaded. Keep it somewhere else, not on this computer.")

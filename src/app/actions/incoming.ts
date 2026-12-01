@@ -5,9 +5,11 @@ import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { bookCameBack, restoreCameBack, sortComingBack } from "@/lib/unit-comeback"
 import { recordMovement } from "@/lib/concurrency"
+import { parseStagedBatches, readBatchSplits, type BatchSplit } from "@/lib/batches"
 import { can, isShopOwner } from "@/lib/permissions"
 import { canApprove, scopedBranchId } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
+import { resolveWritableShopId } from "@/lib/branch-scope"
 import { generateDocNumber, money } from "@/lib/utils"
 import { shopError } from "@/lib/shop-speak"
 import { getAppSettings } from "@/lib/settings"
@@ -50,7 +52,11 @@ export async function getIncomingLots() {
           items: { select: { productId: true, costPrice: true, quantity: true } },
         },
       },
-      items: { include: { product: { include: { brand: true } } } },
+      items: {
+        include: {
+          product: { include: { brand: true, packs: { select: { name: true, units: true }, orderBy: { units: "desc" } } } },
+        },
+      },
     },
     orderBy: { createdAt: "desc" },
     take: 80,
@@ -99,7 +105,10 @@ export async function createIncomingLot(formData: FormData) {
   const user = await requireUser()
   if (!(await canBookIncoming(user.role))) return { error: "You are not allowed to book goods that are still on the way. Ask the main admin." }
 
-  const branchId = String(formData.get("branchId") || user.branchId || "")
+  // A shop login books goods for its own shop only. Head office picks.
+  const shopGate = await resolveWritableShopId(user, String(formData.get("branchId") || ""))
+  if ("error" in shopGate) return { error: shopGate.error }
+  const branchId = shopGate.shopId
   const supplierId = String(formData.get("supplierId") || "") || null
   const purchaseId = String(formData.get("purchaseId") || "") || null
   const notes = String(formData.get("notes") || "") || null
@@ -231,6 +240,8 @@ export type ReceiveItemAdjustment = {
   confirmedIdentities?: string[]
   /** Unit cost confirmed on the carton / waybill before stock goes sellable. */
   unitCost: number
+  /** For an item that tracks expiry: each batch in the carton and how many. */
+  batches?: BatchSplit[]
 }
 
 export type PreviewAndReceivePayload = {
@@ -318,6 +329,7 @@ export async function previewAndReceiveIncoming(payload: PreviewAndReceivePayloa
   }
   const variances: LineVariance[] = []
   const costChanges: Array<{ productName: string; from: number; to: number }> = []
+  const stagedBatches = new Map<string, BatchSplit[]>()
 
   for (const item of lot.items) {
     const adjustment = itemMap.get(item.id)
@@ -332,6 +344,11 @@ export async function previewAndReceiveIncoming(payload: PreviewAndReceivePayloa
     if (item.identity !== "NONE") {
       const confirmed = (adjustment.confirmedIdentities || []).map((id) => id.trim()).filter(Boolean)
       if (confirmed.length > 0) received = confirmed.length
+    }
+    if (item.product.tracksExpiry && item.identity === "NONE") {
+      const read = readBatchSplits(adjustment.batches, received, item.product.name)
+      if ("error" in read) return { error: read.error }
+      stagedBatches.set(item.id, read.batches)
     }
     if (received !== expected) {
       variances.push({
@@ -405,6 +422,7 @@ export async function previewAndReceiveIncoming(payload: PreviewAndReceivePayloa
               item.identity !== "NONE" && confirmedIds.length
                 ? confirmedIds.join("\n")
                 : item.identifiers,
+            batches: stagedBatches.has(item.id) ? JSON.stringify(stagedBatches.get(item.id)) : null,
           },
         })
       }
@@ -539,7 +557,12 @@ async function finalizeStagedIncomingLot(
         productId: item.productId,
         branchId: lot.branchId,
         quantity: receivedQty,
-        move: { kind: "RECEIVED", reference: lot.lotNumber, userId: input.userId },
+        move: {
+          kind: "RECEIVED",
+          reference: lot.lotNumber,
+          userId: input.userId,
+          batches: parseStagedBatches(item.batches),
+        },
       })
     } else {
       const confirmedIds = (item.identifiers || "")

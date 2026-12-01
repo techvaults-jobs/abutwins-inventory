@@ -9,6 +9,7 @@ import { writeAudit } from "@/lib/audit"
 import { getViewShopOptions } from "@/app/actions/view-shop"
 import { isShopOwner } from "@/lib/roles"
 import { settleDoneAlerts } from "@/lib/settled-alerts"
+import { getAppSettings } from "@/lib/settings"
 
 const WATCHED = ["/audit", "/settings", "/staff", "/staff/access", "/finance", "/reports", "/profits"]
 
@@ -20,11 +21,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // never says a decided return or a paid invoice is still waiting.
   await settleDoneAlerts(user.id).catch(() => {})
 
-  const [unread, shops] = await Promise.all([
+  const [unread, shops, settings] = await Promise.all([
     prisma.notification.count({ where: { userId: user.id, status: "UNREAD" } }),
     // Only head office gets a shop selector. For everyone else this is null and
     // no control is drawn.
     getViewShopOptions(),
+    getAppSettings(),
   ])
   const keys = await getAllowedKeys(user.role)
   const allowedHrefs = hrefsForKeys(keys)
@@ -83,7 +85,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (refused) redirect(firstAllowedHref(keys))
 
   return (
-    <AppFrame unread={unread} badges={badges} shops={shops} user={{ name: user.name, role: user.role, mustChangePassword: user.mustChangePassword }} allowedHrefs={allowedHrefs}>
+    <AppFrame unread={unread} badges={badges} shops={shops} user={{ name: user.name, role: user.role, mustChangePassword: user.mustChangePassword }} allowedHrefs={allowedHrefs} company={settings.companyName}>
       <LiveRefresh />
       {children}
     </AppFrame>

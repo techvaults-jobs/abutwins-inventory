@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { edition } from "@/lib/edition"
 import { UserRole } from "@prisma/client"
 import { createStaff } from "@/app/actions/finance"
 import { getBranches } from "@/app/actions/parties"
@@ -27,7 +28,7 @@ export default async function AddStaffPage() {
             <Input name="name" placeholder="Blessing Adeyemi" required autoFocus />
           </FormField>
           <FormField label="Work email">
-            <Input name="email" type="email" placeholder="name@abutwins.com" required autoComplete="off" />
+            <Input name="email" type="email" placeholder={edition.id === "stockvaults" ? "name@yourcompany.com" : "name@abutwins.com"} required autoComplete="off" />
           </FormField>
           <FormField label="First password" hint="They must change it after they sign in." className="sm:col-span-2">
             <PasswordInput name="password" required autoComplete="new-password" />

@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma"
 import { can } from "@/lib/permissions"
 import { canSeeCost, scopedBranchId } from "@/lib/rbac"
+import { reportReach } from "@/lib/report-reach"
 import { viewBranchFilter } from "@/lib/branch-scope"
 import { requireUser } from "@/lib/session"
 import { isWatDayKey, watBounds, watDayKey } from "@/lib/lagos-day"
@@ -39,7 +40,10 @@ export type StockAsAt = {
  */
 export async function getStockAsAt(input: { branchId?: string; date: string }): Promise<StockAsAt | { error: string }> {
   const user = await requireUser()
-  if (!(await can(user.role, "view.reports"))) return { error: "You are not allowed to see stock value." }
+  // Reports is open to everyone now; stock value stays with those who open Shop stock (see reportReach).
+  if (!(await can(user.role, "view.reports")) || !(await reportReach(user.role)).stock) {
+    return { error: "You are not allowed to see stock value." }
+  }
   const scoped = await scopedBranchId(user.role, user.branchId, input.branchId)
   const branchId = scoped || input.branchId || (await viewBranchFilter(user))
   const showCost = canSeeCost(user.role)

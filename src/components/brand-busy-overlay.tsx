@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { BrandMark } from "@/components/brand-mark"
+import { edition } from "@/lib/edition"
 import { cn } from "@/lib/utils"
 
 export type BrandBusyOverlayProps = {
@@ -20,7 +21,7 @@ export type BrandBusyOverlayProps = {
 }
 
 /**
- * Full-screen Abu Twins wait screen for long jobs (stock upload, sign out, and
+ * Full-screen branded wait screen for long jobs (stock upload, sign out, and
  * similar). Shows the company mark, a clear title, rotating status lines, and a
  * percent bar so staff can see the system is still working.
  *
@@ -88,11 +89,44 @@ export function BrandBusyOverlay({ open, title, detail, phases, className }: Bra
       ? phases[phaseIndex]
       : detail
 
-  const node = (
+  const node = edition.id === "stockvaults" ? (
+    <div
+      className={cn("fixed inset-0 z-[220] flex items-center justify-center bg-background px-6 text-foreground", className)}
+      role="status"
+      aria-busy={!finishing}
+      aria-live="polite"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={shown}
+      aria-label={`${title}. ${shown} percent.`}
+    >
+      <div className="motion-rise w-full max-w-sm">
+        <div className="flex items-center gap-2.5">
+          <BrandMark size={32} className="border border-border" />
+          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">{edition.productName}</p>
+        </div>
+        <h2 className="mt-6 text-balance text-xl font-semibold tracking-tight">{title}</h2>
+        {detail && !finishing ? <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{detail}</p> : null}
+        <div className="mt-6 h-1 overflow-hidden rounded-full bg-border">
+          <div className="brand-busy-bar h-full rounded-full bg-primary" style={{ width: `${shown}%` }} />
+        </div>
+        <div className="mt-2.5 flex items-start justify-between gap-3">
+          <p key={finishing ? "done" : `${phaseIndex}-${phase}`} className="brand-busy-phase min-w-0 flex-1 text-[13px] text-muted-foreground">
+            {phase}
+          </p>
+          <p className="shrink-0 font-mono text-[13px] tabular-nums">{shown}%</p>
+        </div>
+        <p className="mt-6 border-t border-border pt-3 text-xs text-muted-foreground">
+          Keep this page open until the line is full.
+        </p>
+      </div>
+    </div>
+  ) : (
+
     <div
       className={cn(
         "fixed inset-0 z-[220] flex items-center justify-center overflow-hidden px-6",
-        "bg-[#001BCE] text-white",
+        "bg-shell text-white",
         className
       )}
       role="status"
@@ -107,7 +141,7 @@ export function BrandBusyOverlay({ open, title, detail, phases, className }: Bra
 
       <div className="relative w-full max-w-md text-center">
         <div className="relative mx-auto mb-8 flex h-28 w-28 items-center justify-center">
-          <span className="brand-busy-ring absolute inset-0 rounded-full border border-[#7CFF86]/40" aria-hidden />
+          <span className="brand-busy-ring absolute inset-0 rounded-full border border-shell-accent/40" aria-hidden />
           <span
             className="brand-busy-ring-delayed absolute inset-2 rounded-full border border-white/25"
             aria-hidden
@@ -117,8 +151,8 @@ export function BrandBusyOverlay({ open, title, detail, phases, className }: Bra
           </div>
         </div>
 
-        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7CFF86]">
-          Abu Twins Softskills
+        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-shell-label">
+          {edition.productName}
         </p>
         <h2 className="mt-3 text-balance text-2xl font-semibold tracking-tight sm:text-[1.65rem]">
           {title}
@@ -135,10 +169,10 @@ export function BrandBusyOverlay({ open, title, detail, phases, className }: Bra
             >
               {phase}
             </p>
-            <p className="shrink-0 font-semibold tabular-nums text-[#7CFF86]">{shown}%</p>
+            <p className="shrink-0 font-semibold tabular-nums text-shell-label">{shown}%</p>
           </div>
           <div className="h-2.5 overflow-hidden rounded-full bg-white/15">
-            <div className="brand-busy-bar h-full rounded-full bg-[#7CFF86]" style={{ width: `${shown}%` }} />
+            <div className="brand-busy-bar h-full rounded-full bg-shell-accent" style={{ width: `${shown}%` }} />
           </div>
           <p className="mt-3 text-xs text-white/55">
             Please keep this page open until the bar reaches 100 percent.
@@ -163,26 +197,41 @@ export function BrandPageBusy({
   detail?: string
   className?: string
 }) {
+  if (edition.id === "stockvaults") {
+    return (
+      <div className={cn("flex min-h-[60vh] flex-col items-center justify-center bg-background px-6 py-16", className)} role="status" aria-busy>
+        <div className="w-full max-w-xs text-center">
+          <BrandMark size={44} className="mx-auto border border-border" />
+          <p className="mt-5 font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">{edition.productName}</p>
+          <h2 className="mt-2 text-lg font-semibold tracking-tight">{title}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{detail}</p>
+          <div className="mx-auto mt-6 h-0.5 w-40 overflow-hidden rounded-full bg-border">
+            <div className="brand-page-bar h-full w-1/3 rounded-full bg-primary" />
+          </div>
+        </div>
+      </div>
+    )
+  }
   return (
     <div
       className={cn(
-        "flex min-h-[60vh] flex-col items-center justify-center rounded-2xl bg-[#001BCE] px-6 py-16 text-center text-white",
+        "flex min-h-[60vh] flex-col items-center justify-center rounded-2xl bg-shell px-6 py-16 text-center text-white",
         className
       )}
       role="status"
       aria-busy
     >
       <div className="relative mb-6 flex h-24 w-24 items-center justify-center">
-        <span className="absolute inset-0 animate-ping rounded-full bg-[#7CFF86]/20" aria-hidden />
+        <span className="absolute inset-0 animate-ping rounded-full bg-shell-accent/20" aria-hidden />
         <BrandMark size={64} className="relative z-10 shadow-lg" />
       </div>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7CFF86]">
-        Abu Twins Softskills
+      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-shell-label">
+        {edition.productName}
       </p>
       <h2 className="mt-3 text-xl font-semibold tracking-tight">{title}</h2>
       <p className="mt-2 max-w-sm text-sm text-white/75">{detail}</p>
       <div className="mt-8 h-1.5 w-48 overflow-hidden rounded-full bg-white/15">
-        <div className="brand-page-bar h-full w-1/3 rounded-full bg-[#7CFF86]" />
+        <div className="brand-page-bar h-full w-1/3 rounded-full bg-shell-accent" />
       </div>
     </div>
   )

@@ -1,0 +1,14 @@
+{
+  // Used only by scripts that call real server actions outside Next (see
+  // check-dealers.ts). Sign-in, page refresh and cookies are swapped for the
+  // stubs beside this file; every other import is the app's own code.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/lib/session": ["./session.ts"],
+      "next/cache": ["./next-cache.ts"],
+      "next/headers": ["./next-headers.ts"],
+      "@/*": ["../../src/*"]
+    }
+  }
+}

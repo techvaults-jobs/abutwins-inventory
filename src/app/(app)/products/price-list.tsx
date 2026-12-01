@@ -30,6 +30,10 @@ export type PriceRow = {
   ram?: string | null
   description?: string | null
   tracking: string
+  /** Counted pieces sold by batch, earliest expiry first. */
+  tracksExpiry?: boolean
+  /** Named numbers of pieces ("Carton of 12"), biggest first. */
+  packs?: Array<{ id: string; name: string; units: number }>
   condition: string
   costPrice: number
   minimumPrice: number

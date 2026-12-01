@@ -496,7 +496,7 @@ export function KpiCard({
       hint={
         trend ? (
           <span className={trend.up === false ? "font-medium text-danger" : "font-medium text-success"}>
-            {trend.value} from last month
+            {trend.value} on the same days last month
           </span>
         ) : undefined
       }

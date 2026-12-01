@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { sumSaleTenders } from "@/lib/sale-money"
 import { SUPPLIER_PAYMENT_UNDO_NOTE } from "@/lib/supplier-pay"
 import { money } from "@/lib/utils"
+import { ownerMoneyInWhere } from "@/lib/books-adjust"
 
 /**
  * How money collected on a customer's account is written when no invoice was
@@ -91,7 +92,7 @@ export async function shopCashOnHand(branchId: string) {
       _sum: { amount: true },
     }),
     prisma.financeEntry.aggregate({
-      where: { branchId, account: "CASH", OR: [offInvoiceMoneyInWhere, cashSupplierUndoWhere] },
+      where: { branchId, account: "CASH", OR: [offInvoiceMoneyInWhere, cashSupplierUndoWhere, ownerMoneyInWhere] },
       _sum: { amount: true },
     }),
   ])

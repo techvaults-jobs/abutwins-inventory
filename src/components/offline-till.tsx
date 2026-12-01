@@ -9,6 +9,8 @@ import { readSaleQueue, type QueuedSale } from "@/lib/offline-sales"
 import { readTillSnapshot, type TillSnapshot } from "@/lib/till-catalog"
 import { listPageSnapshots } from "@/lib/page-cache"
 import { formatCurrency } from "@/lib/utils"
+import { edition } from "@/lib/edition"
+import { BrandMark } from "@/components/brand-mark"
 import { statusLabel } from "@/lib/status"
 import { Button } from "@/components/ui/button"
 import { DecisionProvider } from "@/hooks/use-decision"
@@ -62,12 +64,12 @@ export function OfflineTill() {
   return (
     <DecisionProvider>
       <div className="min-h-screen bg-background text-foreground">
-        <header className="bg-[#001BCE] px-6 py-6 text-white">
+        <header className="bg-shell px-6 py-6 text-white">
         <div className={`mx-auto flex items-center gap-3 ${snapshot ? "max-w-6xl" : "max-w-xl"}`}>
-          <img src="/brand/ab-mark.jpg" alt="" width={48} height={48} className="rounded-full bg-white ring-2 ring-[#7CFF86]" />
+          <BrandMark size={48} className="ring-2 ring-shell-accent" />
           <div>
-            <p className="text-lg font-semibold">Abu Twins Softskills</p>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#7CFF86]">You can still sell</p>
+            <p className="text-lg font-semibold">{edition.productName}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-shell-label">You can still sell</p>
           </div>
         </div>
       </header>
@@ -85,7 +87,7 @@ export function OfflineTill() {
           <div className="mt-4 flex flex-wrap gap-2">
             <a
               href="/pos"
-              className="inline-flex min-h-11 items-center rounded-xl bg-[#001BCE] px-4 text-sm font-medium text-white"
+              className="inline-flex min-h-11 items-center rounded-xl bg-shell px-4 text-sm font-medium text-white"
             >
               Open Sell now
             </a>

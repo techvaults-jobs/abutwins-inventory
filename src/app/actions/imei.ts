@@ -6,7 +6,7 @@ import { IMEIStatus, type Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { ConflictError, recordMovement, settle } from "@/lib/concurrency"
 import { shopError } from "@/lib/shop-speak"
-import { canReachBranch, viewBranchFilter } from "@/lib/branch-scope"
+import { canReachBranch, resolveWritableShopId, viewBranchFilter } from "@/lib/branch-scope"
 import { requireUser } from "@/lib/session"
 import { canChangeCost, canManageCatalog, canSeeCost } from "@/lib/rbac"
 import { can } from "@/lib/permissions"
@@ -159,9 +159,11 @@ export async function intakeImei(formData: FormData) {
   if (!(await can(user.role, "action.intake"))) return { error: "You are not allowed to receive phones. Ask the main admin." }
   const imei1 = cleanUnitCode(String(formData.get("imei1") ?? ""))
   const productId = String(formData.get("productId") ?? "")
-  const branchId = String(formData.get("branchId") ?? user.branchId ?? "")
-
-  if (!productId || !branchId) return { error: "Pick the item and the shop." }
+  if (!productId) return { error: "Pick the item and the shop." }
+  // A shop login books phones onto its own shop only. Head office picks.
+  const shopGate = await resolveWritableShopId(user, String(formData.get("branchId") ?? ""))
+  if ("error" in shopGate) return { error: shopGate.error }
+  const branchId = shopGate.shopId
 
   const product = await prisma.product.findUnique({ where: { id: productId } })
   if (!product || !product.isActive) return { error: "That item is not on the active list." }
@@ -645,7 +647,17 @@ export async function getImeiDetail(id: string) {
       supplier: true,
       customer: true,
       sale: { include: { customer: true, branch: true } },
-      purchase: { select: { id: true, invoiceNumber: true } },
+      purchase: {
+        select: {
+          id: true, invoiceNumber: true, notes: true, totalAmount: true, paidAmount: true, returnedAmount: true, shippingFee: true,
+          supplier: { select: { name: true } },
+        },
+      },
+      consignmentLines: {
+        where: { consignment: { status: "OPEN" } },
+        select: { consignment: { select: { number: true, customer: { select: { name: true } } } } },
+        take: 1,
+      },
       returns: { include: { customer: true }, orderBy: { createdAt: "desc" } },
       repairs: { include: { customer: true }, orderBy: { createdAt: "desc" } },
       swapsOld: { include: { customer: true, newProduct: true }, orderBy: { createdAt: "desc" } },

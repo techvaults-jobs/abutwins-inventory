@@ -15,6 +15,9 @@ export const MOVE_WORDS: Record<string, string> = {
   REPAIR_IN: "Back from the bench",
   COUNT_ADJUST: "Stock count",
   HAND_CORRECTION: "Corrected by hand",
+  DEALER_OUT: "Given to a dealer",
+  DEALER_BACK: "Back from a dealer",
+  WRITE_OFF: "Written off",
 }
 
 /** One line in the shop's words: "Sold −2", "Received +10". */

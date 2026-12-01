@@ -11,7 +11,7 @@ export default async function LogReturnPage() {
     getSoldImeis(),
     getInStockForReplace(),
     requireUser(),
-    // A refund or a replacement difference is paid by bank from a named account.
+    // Refunds and replacement differences can be paid from cash or a named bank account.
     prisma.bankAccount.findMany({
       where: { isActive: true },
       include: { branch: { select: { name: true } } },
@@ -25,7 +25,7 @@ export default async function LogReturnPage() {
       description={
         fullControl
           ? "Phones and laptops: pick by IMEI. Accessories, cords and other items: look up the invoice number. It takes effect as soon as you save it."
-          : "A return comes back into this shop, as a replacement from our stock or a refund by bank. Phones and laptops by IMEI, other items by invoice. It takes effect as soon as you save it."
+          : "A return comes back into this shop, as a replacement from our stock or a refund by cash or bank. Phones and laptops by IMEI, other items by invoice. It takes effect as soon as you save it."
       }
       backHref="/returns"
     >

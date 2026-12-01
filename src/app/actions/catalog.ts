@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache"
 import { Prisma, ProductTracking } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { watDayKey } from "@/lib/lagos-day"
+import { claimImei, drawStock, settle, shiftStock } from "@/lib/concurrency"
 import { requireUser } from "@/lib/session"
-import { canReachBranch, OTHER_SHOP } from "@/lib/branch-scope"
-import { ConflictError, drawStock } from "@/lib/concurrency"
+import { canReachBranch, OTHER_SHOP, resolveWritableShopId } from "@/lib/branch-scope"
+import { isSuperAdmin } from "@/lib/roles"
 import { canAddItemName, canChangeCost, canChangePrices, canHardDelete, canManageCatalog, canSeePriceListCost, PRICE_SETTER_ROLES, setsStartingPrices } from "@/lib/rbac"
 import { can } from "@/lib/permissions"
 import { shopError } from "@/lib/shop-speak"
@@ -15,6 +16,7 @@ import { parseShopCondition, shopConditionHelp } from "@/lib/conditions"
 import { makeOpeningSku } from "@/lib/opening-stock"
 import { LIVE_UNIT_STATUSES } from "@/lib/unit-identity"
 import { money } from "@/lib/utils"
+import { readPack } from "@/lib/packs"
 
 async function findOrCreateBrand(name: string) {
   const wanted = name.trim()
@@ -127,6 +129,7 @@ export async function getProducts(search?: string) {
       brand: true,
       category: true,
       inventory: { include: { branch: true } },
+      packs: { select: { id: true, name: true, units: true }, orderBy: { units: "desc" } },
       _count: { select: { imeiRecords: true } },
     },
     orderBy: { updatedAt: "desc" },
@@ -202,33 +205,65 @@ export async function createProduct(formData: FormData) {
   const tracking = String(formData.get("tracking") || "IMEI")
   if (!(tracking in ProductTracking)) return { error: "Pick how we count this item: IMEI, Serial number, or No number." }
 
+  const initialQuantity = Number(formData.get("initialQuantity") || 0)
+  let initialStockShopId: string | null = null
+  if (!Number.isInteger(initialQuantity) || initialQuantity < 0) {
+    return { error: "Quantity to add now must be a whole number, 0 or more." }
+  }
+  if (initialQuantity > 0) {
+    if (!(await can(user.role, "action.intake")) && !(await can(user.role, "action.upload"))) {
+      return { error: "You are allowed to add the product name, but not receive stock. Ask the stock manager." }
+    }
+    if (tracking !== "NONE") return { error: "Phones and serial-numbered items must be added one at a time with their IMEI or serial number." }
+    if (formData.get("tracksExpiry") === "on") return { error: "Items with expiry dates need their batch and expiry details on Upload stock." }
+    const stockShop = await resolveWritableShopId(user, String(formData.get("initialStockBranchId") || ""))
+    if ("error" in stockShop) return { error: stockShop.error }
+    const activeShop = await prisma.branch.findFirst({ where: { id: stockShop.shopId, isActive: true }, select: { id: true } })
+    if (!activeShop) return { error: "That shop is not open. Pick an open shop and try again." }
+    initialStockShopId = stockShop.shopId
+  }
+
   const shops = await shopsForScope(formData)
   if ("error" in shops) return { error: shops.error }
 
-  const product = await prisma.product.create({
-    data: {
-      sku,
-      name,
-      description: String(formData.get("description") || "") || null,
-      brandId,
-      categoryId,
-      condition,
-      color: String(formData.get("color") || "") || null,
-      storage: storage || null,
-      ram: String(formData.get("ram") || "") || null,
-      costPrice: costPrice.toFixed(2),
-      minimumPrice: Math.max(0, minimumPrice).toFixed(2),
-      sellingPrice: sellingPrice.toFixed(2),
-      marketPrice: formData.get("marketPrice") ? Number(formData.get("marketPrice")).toFixed(2) : null,
-      warrantyDays: Math.max(0, Number(formData.get("warrantyDays") || 0)),
-      tracking: tracking as ProductTracking,
-    },
+  const product = await prisma.$transaction(async (tx) => {
+    const created = await tx.product.create({
+      data: {
+        sku,
+        name,
+        description: String(formData.get("description") || "") || null,
+        brandId,
+        categoryId,
+        condition,
+        color: String(formData.get("color") || "") || null,
+        storage: storage || null,
+        ram: String(formData.get("ram") || "") || null,
+        costPrice: costPrice.toFixed(2),
+        minimumPrice: Math.max(0, minimumPrice).toFixed(2),
+        sellingPrice: sellingPrice.toFixed(2),
+        marketPrice: formData.get("marketPrice") ? Number(formData.get("marketPrice")).toFixed(2) : null,
+        warrantyDays: Math.max(0, Number(formData.get("warrantyDays") || 0)),
+        tracking: tracking as ProductTracking,
+        tracksExpiry: tracking === "NONE" && formData.get("tracksExpiry") === "on",
+      },
+    })
+    for (const shop of shops.shops) {
+      await tx.inventory.upsert({
+        where: { productId_branchId: { productId: created.id, branchId: shop.id } },
+        create: { productId: created.id, branchId: shop.id, quantity: 0 },
+        update: {},
+      })
+    }
+    if (initialQuantity > 0 && initialStockShopId) {
+      await shiftStock(tx, {
+        productId: created.id,
+        branchId: initialStockShopId,
+        delta: initialQuantity,
+        move: { kind: "RECEIVED", reference: "Add one item", userId: user.id },
+      })
+    }
+    return created
   })
-
-  await putNameOnShops(
-    product.id,
-    shops.shops.map((shop) => shop.id)
-  )
 
   await prisma.auditLog.create({
     data: {
@@ -241,6 +276,7 @@ export async function createProduct(formData: FormData) {
         name,
         shops: shops.shops.map((shop) => shop.code),
         pricesSet: sellingPrice > 0,
+        ...(initialQuantity > 0 && initialStockShopId ? { initialStock: { branchId: initialStockShopId, quantity: initialQuantity } } : {}),
         ...(pricesAllowed ? { startingPrices: { costPrice, minimumPrice, sellingPrice } } : {}),
       }),
       branchId: user.branchId,
@@ -254,6 +290,59 @@ export async function createProduct(formData: FormData) {
   revalidatePath("/products/new")
   revalidatePath("/inventory")
   revalidatePath("/pos")
+  revalidatePath("/reports")
+  return { success: true }
+}
+
+/** Add countable pieces directly to one shop's shelf without creating a purchase or payment. */
+export async function addProductQuantity(formData: FormData) {
+  const user = await requireUser()
+  if (!(await can(user.role, "action.intake")) && !(await can(user.role, "action.upload"))) {
+    return { error: "You are not allowed to receive stock. Ask the stock manager." }
+  }
+
+  const productId = String(formData.get("productId") || "").trim()
+  const quantity = Number(formData.get("quantity") || 0)
+  if (!productId) return { error: "Pick the item to add." }
+  if (!Number.isInteger(quantity) || quantity <= 0) return { error: "Type a whole number of pieces greater than 0." }
+
+  const product = await prisma.product.findFirst({
+    where: { id: productId, isActive: true },
+    select: { id: true, name: true, tracking: true, tracksExpiry: true },
+  })
+  if (!product) return { error: "That item is no longer on the list. Refresh and pick it again." }
+  if (product.tracking !== "NONE") {
+    return { error: "This item is tracked by IMEI or serial number. Add phones and other numbered items one at a time." }
+  }
+  if (product.tracksExpiry) return { error: "This item tracks expiry. Use Upload stock to enter its batch and expiry details." }
+
+  const shop = await resolveWritableShopId(user, String(formData.get("branchId") || ""))
+  if ("error" in shop) return { error: shop.error }
+  const activeShop = await prisma.branch.findFirst({ where: { id: shop.shopId, isActive: true }, select: { id: true } })
+  if (!activeShop) return { error: "That shop is not open. Pick an open shop and try again." }
+  try {
+    await prisma.$transaction(async (tx) => {
+      await shiftStock(tx, {
+        productId,
+        branchId: shop.shopId,
+        delta: quantity,
+        move: { kind: "RECEIVED", reference: "Add one item", userId: user.id },
+      })
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "UPDATE",
+          entityType: "Inventory",
+          entityId: `${productId}:${shop.shopId}`,
+          newValue: JSON.stringify({ product: product.name, quantityAdded: quantity, source: "Add one item", noPurchaseRecorded: true }),
+          branchId: shop.shopId,
+        },
+      })
+    })
+  } catch {
+    return { error: "We could not add these pieces to the shelf. Refresh and try again." }
+  }
+  for (const path of ["/products", "/products/new", "/inventory", "/pos", "/reports"]) revalidatePath(path)
   return { success: true }
 }
 
@@ -550,6 +639,66 @@ export async function updateProductWarranty(formData: FormData) {
   revalidatePath("/imei")
   revalidatePath("/sales")
   return { success: true }
+}
+
+/**
+ * Add a pack to an item counted by pieces ("Carton of 12"). Only names how many
+ * pieces it holds; stock and prices stay in pieces.
+ */
+export async function addProductPack(formData: FormData) {
+  const user = await requireUser()
+  if (!(await canManageCatalog(user.role))) return { error: "You are not allowed to add or change items. Ask the main admin." }
+  const productId = String(formData.get("productId") || "")
+  const product = await prisma.product.findUnique({ where: { id: productId }, select: { id: true, name: true, tracking: true } })
+  if (!product) return { error: "We could not find that item." }
+  if (product.tracking !== "NONE") return { error: `${product.name} is counted by IMEI or serial, one unit at a time, so it has no packs.` }
+  const pack = readPack(formData.get("name"), formData.get("units"))
+  if ("error" in pack) return { error: pack.error }
+  const clash = await prisma.productPack.findUnique({ where: { productId_name: { productId, name: pack.name } } })
+  if (clash) return { error: `${product.name} already has a pack called ${pack.name}.` }
+  await prisma.$transaction([
+    prisma.productPack.create({ data: { productId, name: pack.name, units: pack.units } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "CREATE",
+        entityType: "ProductPack",
+        entityId: productId,
+        newValue: JSON.stringify({ item: product.name, pack: pack.name, pieces: pack.units }),
+        branchId: user.branchId,
+      },
+    }),
+  ])
+  revalidatePath("/products")
+  revalidatePath("/pos")
+  revalidatePath("/incoming")
+  return { success: true, message: `${pack.name} (${pack.units} pieces) added to ${product.name}.` }
+}
+
+/** Remove a pack. Stock and past sales are in pieces, so nothing else moves. */
+export async function removeProductPack(formData: FormData) {
+  const user = await requireUser()
+  if (!(await canManageCatalog(user.role))) return { error: "You are not allowed to add or change items. Ask the main admin." }
+  const id = String(formData.get("packId") || "")
+  const pack = await prisma.productPack.findUnique({ where: { id }, include: { product: { select: { name: true } } } })
+  if (!pack) return { error: "That pack is already gone." }
+  await prisma.$transaction([
+    prisma.productPack.delete({ where: { id } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "DELETE",
+        entityType: "ProductPack",
+        entityId: pack.productId,
+        oldValue: JSON.stringify({ item: pack.product.name, pack: pack.name, pieces: pack.units }),
+        branchId: user.branchId,
+      },
+    }),
+  ])
+  revalidatePath("/products")
+  revalidatePath("/pos")
+  revalidatePath("/incoming")
+  return { success: true, message: `${pack.name} removed from ${pack.product.name}.` }
 }
 
 const TRACKING: Record<string, ProductTracking> = {
@@ -1039,6 +1188,64 @@ export async function deleteCategory(formData: FormData) {
   return { success: true }
 }
 
+/**
+ * Fold a duplicate category into the one to keep: "LAPTOP" into "LAPTOPS",
+ * "IPHONE" into "PHONES". Every item under the duplicate moves to the kept
+ * category, then the duplicate is removed. Only items point at a category,
+ * so nothing else moves: sales, stock and bills follow their items. The kept
+ * category keeps its own name, note and reseller markup.
+ *
+ * The System Administrator's correction only: it changes the price list for
+ * every shop at once and cannot be undone in one step.
+ */
+export async function mergeCategories(formData: FormData) {
+  const user = await requireUser()
+  if (!isSuperAdmin(user.role)) return { error: "Only the System Administrator can merge categories." }
+  const fromId = String(formData.get("fromId") || "")
+  const intoId = String(formData.get("intoId") || "")
+  if (!fromId || !intoId) return { error: "Pick the duplicate and the category to keep." }
+  if (fromId === intoId) return { error: "Pick two different categories." }
+
+  const [from, into] = await Promise.all([
+    prisma.category.findUnique({ where: { id: fromId }, include: { _count: { select: { products: true } } } }),
+    prisma.category.findUnique({ where: { id: intoId } }),
+  ])
+  if (!from || !into) return { error: "We could not find one of those categories. Refresh and try again." }
+
+  try {
+    const moved = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.product.updateMany({ where: { categoryId: from.id }, data: { categoryId: into.id } })
+      await tx.category.delete({ where: { id: from.id } })
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "UPDATE",
+          entityType: "Category",
+          entityId: into.name,
+          oldValue: JSON.stringify({ merged: from.name, items: from._count.products }),
+          newValue: JSON.stringify({
+            into: into.name,
+            itemsMoved: count,
+            note: `${from.name} merged into ${into.name}: ${count} item${count === 1 ? "" : "s"} moved, ${from.name} removed.`,
+          }),
+          branchId: user.branchId,
+          risk: "MEDIUM",
+        },
+      })
+      return count
+    })
+    revalidatePath("/products")
+    revalidatePath("/products/categories")
+    revalidatePath("/products/new")
+    revalidatePath("/inventory")
+    revalidatePath("/reports")
+    revalidatePath("/pos")
+    return { success: true, moved }
+  } catch (error) {
+    return { error: shopError(error, "Could not merge those categories. Nothing was changed.") }
+  }
+}
+
 export async function updateProduct(formData: FormData) {
   const user = await requireUser()
   if (!(await canManageCatalog(user.role))) return { error: "You are not allowed to edit items. Ask the main admin." }
@@ -1062,6 +1269,20 @@ export async function updateProduct(formData: FormData) {
   const trackingRaw = String(formData.get("tracking") || existing.tracking)
   if (!(trackingRaw in ProductTracking)) return { error: "Pick how we count this item: IMEI, Serial number, or No number." }
   const tracking = trackingRaw as ProductTracking
+
+  // Only a form that shows the batch-and-expiry box can change it; any other
+  // form leaves it as it was. It is for counted pieces only.
+  const tracksExpiry =
+    tracking === "NONE" &&
+    (formData.has("tracksExpiryShown") ? formData.get("tracksExpiry") === "on" : existing.tracksExpiry)
+  if (existing.tracksExpiry && !tracksExpiry) {
+    const held = await prisma.stockBatch.aggregate({ where: { productId: id, quantity: { gt: 0 } }, _sum: { quantity: true } })
+    if (held._sum.quantity) {
+      return {
+        error: `${held._sum.quantity} of ${existing.name} are still on shelves by batch. Sell, send back, or count them out first, then stop tracking expiry.`,
+      }
+    }
+  }
 
   // Prices on an item already on the list are for the price setters (CEO,
   // main admin, branch manager). Anyone else edits the details and the prices
@@ -1120,6 +1341,7 @@ export async function updateProduct(formData: FormData) {
     brand: existing.brand.name,
     category: existing.category.name,
     tracking: existing.tracking,
+    tracksExpiry: existing.tracksExpiry,
     condition: existing.condition,
     storage: existing.storage,
     ram: existing.ram,
@@ -1136,6 +1358,7 @@ export async function updateProduct(formData: FormData) {
     brand: brandName || existing.brand.name,
     category: categoryName || existing.category.name,
     tracking,
+    tracksExpiry,
     condition,
     storage: text("storage"),
     ram: text("ram"),
@@ -1172,6 +1395,7 @@ export async function updateProduct(formData: FormData) {
         brandId,
         categoryId,
         tracking,
+        tracksExpiry,
         condition,
         storage: after.storage,
         ram: after.ram,
@@ -1214,12 +1438,25 @@ export async function reduceInventoryStock(formData: FormData) {
   const user = await requireUser()
   if (!(await canManageCatalog(user.role))) return { error: "You are not allowed to adjust stock. Ask the main admin." }
   const productId = String(formData.get("productId") || "")
-  const branchId = String(formData.get("branchId") || "")
   const reason = String(formData.get("reason") || "").trim()
   const imeiBlob = String(formData.get("imeis") || "").trim()
 
-  if (!productId || !branchId) return { error: "Pick the item and the shop." }
+  if (!productId) return { error: "Pick the item and the shop." }
+  // Only head office takes stock off another shop's shelf.
+  const shopGate = await resolveWritableShopId(user, String(formData.get("branchId") || ""))
+  if ("error" in shopGate) return { error: shopGate.error }
+  const branchId = shopGate.shopId
   if (!reason) return { error: "Write why you are reducing stock, for example damaged, lost, or count correction." }
+  // Damaged, lost and expired stock is a loss, and reads as one on the item's
+  // history. A count correction is not, so it keeps its own word.
+  const WHAT = { DAMAGED: "Damaged", LOST: "Lost or stolen", EXPIRED: "Expired", COUNT: "Count correction" } as const
+  const whatRaw = String(formData.get("what") || "COUNT").toUpperCase()
+  const whatHappened = WHAT[(whatRaw in WHAT ? whatRaw : "COUNT") as keyof typeof WHAT]
+  const move = {
+    kind: whatRaw in WHAT && whatRaw !== "COUNT" ? ("WRITE_OFF" as const) : ("HAND_CORRECTION" as const),
+    reference: `${whatHappened}: ${reason}`.slice(0, 190),
+    userId: user.id,
+  }
 
   const [inv, product] = await Promise.all([
     prisma.inventory.findUnique({
@@ -1267,29 +1504,16 @@ export async function reduceInventoryStock(formData: FormData) {
       return { error: `Shop stock for ${product.name} at ${inv.branch.name} is only ${inv.quantity}. Count again.` }
     }
 
-    // Each phone must still be In shop when it is written off, and the shelf
-    // comes down by the database, not to a figure read earlier. Setting the
-    // shelf to "what it was less these" wrote over a sale made in between, and
-    // a phone sold in between was turned from Sold into Disposed.
-    try {
-      await prisma.$transaction(async (tx) => {
-        const { count } = await tx.imeiRecord.updateMany({
-          where: { id: { in: records.map((row) => row.id) }, branchId, status: "IN_STOCK" },
-          data: { status: "DISPOSED", notes: reason },
-        })
-        if (count !== records.length) {
-          throw new ConflictError(
-            `${records.length - count} of these phones were sold or moved while you were working. Refresh and list them again.`
-          )
+    // Guarded writes inside one transaction: each phone must still be In shop
+    // and the shelf must still hold them when the write lands. This used to set
+    // the shelf to a figure read before the transaction, so a sale in between
+    // put stock back, and a phone sold a moment earlier could be written off.
+    const posted = await settle(() =>
+      prisma.$transaction(async (tx) => {
+        for (const row of records) {
+          await claimImei(tx, { imeiId: row.id, branchId, label: row.imei1, data: { status: "DISPOSED", notes: reason } })
         }
-        // A write-off is a correction by hand, with its line in the stock ledger.
-        await drawStock(tx, {
-          productId,
-          branchId,
-          quantity: records.length,
-          label: product.name,
-          move: { kind: "HAND_CORRECTION", reference: reason, userId: user.id },
-        })
+        await drawStock(tx, { productId, branchId, quantity: records.length, label: product.name, move })
         await tx.auditLog.create({
           data: {
             userId: user.id,
@@ -1298,8 +1522,8 @@ export async function reduceInventoryStock(formData: FormData) {
             entityId: inv.id,
             oldValue: String(inv.quantity),
             newValue: JSON.stringify({
-              quantity: Math.max(0, inv.quantity - records.length),
               wroteOff: records.length,
+              what: whatHappened,
               reason,
               numbers: records.map((row) => row.imei1),
               shop: inv.branch.name,
@@ -1310,9 +1534,8 @@ export async function reduceInventoryStock(formData: FormData) {
           },
         })
       })
-    } catch (error) {
-      return { error: shopError(error, "Could not write these off. Nothing was changed.") }
-    }
+    )
+    if ("error" in posted) return { error: posted.error }
 
     revalidatePath("/products")
     revalidatePath("/inventory")
@@ -1323,22 +1546,14 @@ export async function reduceInventoryStock(formData: FormData) {
 
   const reduceBy = Number(formData.get("reduceBy") || 0)
   if (!Number.isFinite(reduceBy) || reduceBy <= 0) return { error: "Enter how many pieces to take off the shelf." }
+  if (!Number.isInteger(reduceBy)) return { error: "Type a whole number of pieces." }
   if (reduceBy > inv.quantity) {
     return { error: `You cannot reduce by ${reduceBy}. ${inv.branch.name} only has ${inv.quantity} on the shelf.` }
   }
 
-  if (!Number.isInteger(reduceBy)) return { error: "Type a whole number of pieces." }
-
-  // Down by the database, never below zero (see the phones above).
-  try {
-    await prisma.$transaction(async (tx) => {
-      await drawStock(tx, {
-        productId,
-        branchId,
-        quantity: reduceBy,
-        label: product.name,
-        move: { kind: "HAND_CORRECTION", reference: reason, userId: user.id },
-      })
+  const posted = await settle(() =>
+    prisma.$transaction(async (tx) => {
+      await drawStock(tx, { productId, branchId, quantity: reduceBy, label: product.name, move })
       await tx.auditLog.create({
         data: {
           userId: user.id,
@@ -1347,8 +1562,8 @@ export async function reduceInventoryStock(formData: FormData) {
           entityId: inv.id,
           oldValue: String(inv.quantity),
           newValue: JSON.stringify({
-            quantity: Math.max(0, inv.quantity - reduceBy),
             reducedBy: reduceBy,
+            what: whatHappened,
             reason,
             shop: inv.branch.name,
             product: product.name,
@@ -1358,9 +1573,8 @@ export async function reduceInventoryStock(formData: FormData) {
         },
       })
     })
-  } catch (error) {
-    return { error: shopError(error, "Could not reduce this stock. Nothing was changed.") }
-  }
+  )
+  if ("error" in posted) return { error: posted.error }
 
   revalidatePath("/products")
   revalidatePath("/inventory")
