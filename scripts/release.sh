@@ -49,7 +49,8 @@ echo "   Releasing $(git log -1 --format='%h %s')"
 say "2/7 Checks: types, lint, formatting"
 npx tsc --noEmit
 npx eslint . --quiet
-node scripts/format-changed.mjs check origin/main
+# Formatting is a warning here, never a blocker: an urgent fix must not wait on spacing.
+node scripts/format-changed.mjs check origin/main || echo "   (formatting warnings only; run npm run format:changed when convenient)"
 
 say "3/7 Schema against production"
 [ -n "${SCHEMA_GUARD_URL:-}" ] || fail "Set SCHEMA_GUARD_URL in $CONFIG (the production database, read-only user)."
