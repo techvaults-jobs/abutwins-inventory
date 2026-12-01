@@ -19,18 +19,62 @@ import { ON_ACCOUNT_NOTE } from "@/lib/shop-cash"
 import { belowCost, blindTillPrices, discountOff, sellFloor, type PriceBasis } from "@/lib/pricing"
 import { readPriceApproval } from "@/lib/price-approval"
 import { dueAfterReturns, returnedValueBySale } from "@/lib/returned-value"
-import { isWatDayKey, watBounds } from "@/lib/lagos-day"
+import { invoiceDue } from "@/lib/account-settled"
+import { isWatDayKey, orderedDayRange, watBounds } from "@/lib/lagos-day"
 
 /** Bank tenders before cash, so trimming an over-typed payment comes off the cash (the change). */
 function bankFirst<T extends { method: string }>(tenders: T[]) {
   return [...tenders].sort((a, b) => Number(a.method === "CASH") - Number(b.method === "CASH"))
 }
 
-export async function getSales() {
+/** How many sales the list loads at first, and adds per "Show older sales". */
+const SALES_PAGE = 500
+const SALES_MAX = 5000
+
+/**
+ * The sales on the Sales list.
+ *
+ * It used to load the newest 500 and stop, without saying so. Once a shop had
+ * more than 500 sales, every older invoice vanished from Sales: "Any day"
+ * quietly meant "the last few weeks", a day picked further back showed
+ * nothing, and searching for an older invoice or IMEI found nothing. Now the
+ * days picked and the search are worked out on the server, over every sale,
+ * and the list says when there is more to show.
+ */
+export async function getSales(options: { from?: string; to?: string; q?: string; limit?: number } = {}) {
   const user = await requireUser()
   const branchId = await viewBranchFilter(user)
-  return prisma.sale.findMany({
-    where: branchId ? { branchId } : undefined,
+  const range = orderedDayRange(options.from ?? "", options.to ?? "")
+  const words = (options.q ?? "").trim().split(/\s+/).filter((word) => word.length >= 2).slice(0, 4)
+  const limit = Math.min(SALES_MAX, Math.max(SALES_PAGE, Math.floor(options.limit ?? SALES_PAGE)))
+  const where: Prisma.SaleWhereInput = {
+    ...(branchId ? { branchId } : {}),
+    ...(range.from || range.to
+      ? {
+          saleDate: {
+            ...(range.from ? { gte: watBounds(range.from).start } : {}),
+            ...(range.to ? { lt: watBounds(range.to).end } : {}),
+          },
+        }
+      : {}),
+    // Every word must match somewhere on the sale, as the search box does.
+    ...(words.length
+      ? {
+          AND: words.map((word) => ({
+            OR: [
+              { invoiceNumber: { contains: word, mode: "insensitive" as const } },
+              { customer: { is: { name: { contains: word, mode: "insensitive" as const } } } },
+              { customer: { is: { phone: { contains: word } } } },
+              { items: { some: { imei: { is: { imei1: { contains: word } } } } } },
+              { items: { some: { product: { name: { contains: word, mode: "insensitive" as const } } } } },
+              { payments: { some: { reference: { contains: word, mode: "insensitive" as const } } } },
+            ],
+          })),
+        }
+      : {}),
+  }
+  const rows = await prisma.sale.findMany({
+    where,
     include: { customer: true, branch: true, user: { select: { id: true, name: true, email: true, role: true, branchId: true } }, items: { include: { product: true, imei: true } }, payments: {
         select: {
           id: true,
@@ -46,8 +90,10 @@ export async function getSales() {
         orderBy: { paidAt: "asc" },
       } },
     orderBy: { saleDate: "desc" },
-    take: 500,
+    // One past the page tells the list whether older sales are waiting.
+    take: limit + 1,
   })
+  return { rows: rows.slice(0, limit), more: rows.length > limit, limit }
 }
 
 export async function getSale(id: string) {
@@ -1552,9 +1598,18 @@ export async function collectInvoicePayment(formData: FormData) {
   if (!(await canReachBranch(user, sale.branchId))) return { error: OTHER_SHOP }
   if (sale.status !== "COMPLETED") return { error: "You can only collect money on a sale that is finished." }
   const returned = (await returnedValueBySale(prisma, [sale.id])).get(sale.id) ?? 0
-  if (dueAfterReturns(sale, returned) <= 0) {
+  // Read against the customer's account too. An invoice whose debt an
+  // exchange, a credit or a payment on the account already cleared used to
+  // offer to collect it again, and the buyer could be charged twice.
+  const owed = await invoiceDue(sale)
+  if (owed.due <= 0) {
     return {
-      error: returned > 0 ? "Nothing is owed on this sale: a return has already cleared it." : "This sale is already fully paid.",
+      error:
+        owed.onAccount > 0
+          ? "Nothing is owed on this sale: the buyer's account has already cleared it (an exchange, a credit or money paid on the account). See their page under Customers."
+          : returned > 0
+            ? "Nothing is owed on this sale: a return has already cleared it."
+            : "This sale is already fully paid.",
     }
   }
 
@@ -1579,10 +1634,10 @@ export async function collectInvoicePayment(formData: FormData) {
       // banked two payments but the invoice only recorded one.
       const fresh = await tx.sale.findUnique({
         where: { id: saleId },
-        select: { totalAmount: true, paidAmount: true },
+        select: { id: true, customerId: true, status: true, totalAmount: true, paidAmount: true },
       })
       if (!fresh) throw new ConflictError("We could not find that sale.")
-      const due = dueAfterReturns(fresh, returned)
+      const due = (await invoiceDue(fresh, tx)).due
       if (due <= 0) {
         throw new ConflictError(`${sale.invoiceNumber} was settled while you were typing. Nothing is owed on it now.`)
       }

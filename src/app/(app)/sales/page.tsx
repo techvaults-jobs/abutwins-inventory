@@ -10,16 +10,35 @@ import { returnedValueBySale } from "@/lib/returned-value"
 import { buildPaymentTrails, trailReferences } from "@/lib/payment-trail"
 import { SalesList, type SaleRow } from "./sales-list"
 import { CachePageData } from "@/components/cache-page-data"
+import { invoiceDues } from "@/lib/account-settled"
+import { isWatDayKey } from "@/lib/lagos-day"
+import { saleComebacks } from "@/lib/sale-comebacks"
 
-export default async function SalesPage() {
-  const raw = await getSales()
+export default async function SalesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string; to?: string; q?: string; limit?: string }>
+}) {
+  const params = await searchParams
+  const from = params.from && isWatDayKey(params.from) ? params.from : ""
+  const to = params.to && isWatDayKey(params.to) ? params.to : ""
+  const q = (params.q ?? "").trim().slice(0, 80)
+  const { rows: raw, more, limit } = await getSales({ from, to, q, limit: Number(params.limit) || undefined })
+  const saleIds = raw.map((sale) => sale.id)
   // Refunds and credit notes already finished against each sale, so the
-  // figures show the real sales value and what is really still owed.
-  const [returned, trails] = await Promise.all([
-    returnedValueBySale(prisma, raw.map((sale) => sale.id)),
+  // figures show the real sales value. What is still owed is read against the
+  // customer's account too (see account-settled), so an invoice cleared by an
+  // exchange, a credit or a payment on the account stops showing as owing the
+  // moment the account changes.
+  const [returned, trails, dues, comebacksBySale] = await Promise.all([
+    returnedValueBySale(prisma, saleIds),
     // Every payment on each sale in order: at the till and each part payment
     // after, with its reference and who took it.
     buildPaymentTrails(prisma, raw),
+    invoiceDues(raw),
+    // Returns and exchanges on these sales, so the list shows them where the
+    // sale is, not only on Returns.
+    saleComebacks(prisma, saleIds),
   ])
   // Money paid out to a customer on a Swap Deal is not a payment on the
   // invoice; it sits in the money ledger under the invoice number. Read it so
@@ -53,6 +72,9 @@ export default async function SalesPage() {
     branch: { code: sale.branch.code, name: sale.branch.name },
     soldBy: sale.user?.name ?? null,
     returned: returned.get(sale.id) ?? 0,
+    onAccount: dues.get(sale.id)?.onAccount ?? 0,
+    due: dues.get(sale.id)?.due ?? 0,
+    comebacks: comebacksBySale.get(sale.id) ?? [],
     paymentRefs: trailReferences(trails.get(sale.id) ?? []),
     payments: trails.get(sale.id) ?? [],
     // Every bank the money went into, so a sale split across two accounts
@@ -82,7 +104,8 @@ export default async function SalesPage() {
   }))
   return (
     <div className="space-y-6">
-      <CachePageData pageKey="sales" title="Sales" data={sales} />
+      {/* The phone's saved copy is the everyday list, not a search or a past period. */}
+      {!from && !to && !q ? <CachePageData pageKey="sales" title="Sales" data={sales} /> : null}
       <PageHeader
         title="Sales"
         description="Every bill, what was paid and what is still owed."
@@ -92,7 +115,7 @@ export default async function SalesPage() {
           </Button>
         }
       />
-      <SalesList sales={sales} />
+      <SalesList sales={sales} from={from} to={to} q={q} more={more} limit={limit} />
       <ReceiptBatchButton />
     </div>
   )

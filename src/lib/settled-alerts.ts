@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma"
-import { dueAfterReturns, returnedValueBySale } from "@/lib/returned-value"
+import { invoiceDues } from "@/lib/account-settled"
 
 const RETURN_NO = /\bRTN-[A-Z0-9]+-[A-Z0-9]+\b/
 const SWAP_NO = /\bSWP-[A-Z0-9]+-[A-Z0-9]+\b/
@@ -49,17 +49,19 @@ export async function settleDoneAlerts(userId: string) {
     invoiceNos.size
       ? prisma.sale.findMany({
           where: { invoiceNumber: { in: [...invoiceNos] } },
-          select: { id: true, invoiceNumber: true, status: true, totalAmount: true, paidAmount: true },
+          select: { id: true, invoiceNumber: true, customerId: true, status: true, totalAmount: true, paidAmount: true },
         })
       : [],
   ])
-  const returned = await returnedValueBySale(prisma, sales.map((sale) => sale.id))
+  // Read against the customer's account too: an invoice an exchange or a
+  // credit already cleared is no longer due, so its alert goes.
+  const dues = await invoiceDues(sales)
 
   const done = new Set<string>()
   for (const row of returns) if (row.status !== "PENDING") done.add(row.returnNumber)
   for (const row of swaps) if (row.status !== "PENDING") done.add(row.swapNumber)
   for (const sale of sales) {
-    if (sale.status !== "COMPLETED" || dueAfterReturns(sale, returned.get(sale.id) ?? 0) <= 0.005) {
+    if (sale.status !== "COMPLETED" || (dues.get(sale.id)?.due ?? 0) <= 0.005) {
       done.add(sale.invoiceNumber)
     }
   }

@@ -21,7 +21,10 @@ import { requireUser } from "@/lib/session"
 import { formatCurrency, formatDateTime, money } from "@/lib/utils"
 import { formatCondition, statusLabel } from "@/lib/status"
 import { warrantyState } from "@/lib/warranty"
-import { dueAfterReturns, returnedValueBySale } from "@/lib/returned-value"
+import { returnedValueBySale } from "@/lib/returned-value"
+import { invoiceDue } from "@/lib/account-settled"
+import { saleComebacks } from "@/lib/sale-comebacks"
+import { ComebackTimeline } from "../sales-list"
 import { prisma } from "@/lib/prisma"
 import { buildPaymentTrails } from "@/lib/payment-trail"
 import { PaymentTrail } from "@/components/payment-trail"
@@ -43,15 +46,22 @@ export default async function SaleDetailPage({
   const [me, sale, settings, customers] = await Promise.all([requireUser(), getSale(id), getAppSettings(), getCustomers()])
   if (!sale) notFound()
   // A finished refund or credit note has already cleared part of this sale.
-  const [returnedBySale, trails] = await Promise.all([
+  // What is still owed is read against the customer's account as well (see
+  // account-settled): an exchange difference, a credit or money paid on the
+  // account clears the invoice here the moment it is saved.
+  const [returnedBySale, trails, owed, comebacksBySale] = await Promise.all([
     returnedValueBySale(prisma, [sale.id]),
     buildPaymentTrails(prisma, [sale]),
+    invoiceDue(sale),
+    saleComebacks(prisma, [sale.id]),
   ])
+  const comebacks = comebacksBySale.get(sale.id) ?? []
   const returned = returnedBySale.get(sale.id) ?? 0
   const paymentSteps = trails.get(sale.id) ?? []
   const cancelled = sale.status === "CANCELLED"
   const cancelNote = cancelled ? (sale.notes ?? "").split("\n").reverse().find((line) => line.startsWith("Cancelled by ")) ?? null : null
-  const due = cancelled ? 0 : dueAfterReturns(sale, returned)
+  const due = cancelled ? 0 : owed.due
+  const onAccount = cancelled ? 0 : owed.onAccount
   const brand = letterheadFromSettings(settings)
   const branchCustomers = customers.filter(
     (row) => row.branchId === sale.branchId && !row.name.toLowerCase().includes("walk-in")
@@ -179,6 +189,12 @@ export default async function SaleDetailPage({
             of {formatCurrency(money(sale.totalAmount))}
             {due > 0 ? ` · still due ${formatCurrency(due)}` : " · settled"}
           </p>
+          {onAccount > 0.005 ? (
+            <p className="mt-1 text-sm text-success">
+              {formatCurrency(onAccount)} cleared on {sale.customer?.name ?? "the buyer"}&apos;s account (an exchange, a credit
+              or money paid on the account)
+            </p>
+          ) : null}
           {money(sale.creditNoteUsed) > 0 ? (
             <p className="text-sm text-muted-foreground">
               {formatCurrency(money(sale.creditNoteUsed))} of it from the buyer&apos;s credit note, not money
@@ -229,6 +245,17 @@ export default async function SaleDetailPage({
           ))}
         </ul>
       </div>
+      {comebacks.length ? (
+        <div className="surface-card p-5 print:hidden">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-semibold">Returns and exchanges</h3>
+            <Link href="/returns" className="text-xs font-medium text-primary hover:underline">
+              Open Returns
+            </Link>
+          </div>
+          <ComebackTimeline rows={comebacks} customer={sale.customer?.name ?? "The buyer"} />
+        </div>
+      ) : null}
       <div className="surface-card p-5 print:hidden">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="font-semibold">How it was paid</h3>

@@ -21,6 +21,7 @@ import { ShopSwitch } from "@/components/shop-switch"
 import { BrandBusyOverlay } from "@/components/brand-busy-overlay"
 import { InstallAppGuide, InstallAppMenuItem } from "@/components/install-app"
 import { NotificationBell } from "@/components/notifications/notification-bell"
+import { LiveSyncStatus } from "@/components/live-sync-status"
 
 /**
  * The top bar carries the page name on the left and the few controls that are
@@ -138,6 +139,8 @@ export function Header({
             <ShopSwitch branches={shops.branches} active={shops.active} className="inline-flex" />
           </div>
         ) : null}
+        {/* Live: this screen follows every shop in real time; see LiveSync. */}
+        <LiveSyncStatus />
         {/* The network dot lands here; see NetworkStatusIndicator. */}
         <span id="network-slot" className="contents" />
 

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { DecisionModal, type DecisionTone } from "@/components/ui/decision-modal"
 import { preventEnterFromSubmitting } from "@/components/scan-field"
 import { cn } from "@/lib/utils"
+import { announceChange } from "@/store/live-sync"
 
 /**
  * The submit button for a server action.
@@ -138,6 +139,8 @@ export function ActionForm({
     // that only hid an item with history, or money taken with change to hand
     // back, used to show plain "Saved".
     toast.success(result && "message" in result && result.message ? result.message : successMessage)
+    // This device's other tabs redraw now; other phones hear it within seconds.
+    announceChange()
     onSuccess?.()
     if (result && "redirectTo" in result && result.redirectTo) {
       router.push(result.redirectTo)

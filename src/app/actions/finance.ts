@@ -31,7 +31,8 @@ import {
   offInvoiceMoneyInWhere,
   saidNoBillKeys,
 } from "@/lib/shop-cash"
-import { dueAfterReturns, piecesStillSold, returnedSaleLineIds, returnedValueBySale } from "@/lib/returned-value"
+import { piecesStillSold, returnedSaleLineIds } from "@/lib/returned-value"
+import { invoiceDues } from "@/lib/account-settled"
 import { receiptsInWindow } from "@/lib/receipts"
 import { customersOwing } from "@/lib/owed"
 import { displayPartyName, partyNameKey } from "@/lib/party-key"
@@ -2313,10 +2314,10 @@ export async function getReportData(
       where: { ...shopWhere, status: { in: ["PENDING", "APPROVED"] }, outcome: { in: ["REFUND", "CREDIT_NOTE"] } },
       select: { returnValue: true, refundAmount: true },
     }),
-    // Still unpaid on the period's sales, after what returns already cleared.
-    returnedValueBySale(prisma, sales.map((sale) => sale.id)).then((back) =>
-      sales.reduce((sum, sale) => sum + dueAfterReturns(sale, back.get(sale.id) ?? 0), 0)
-    ),
+    // Still unpaid on the period's sales, after what returns cleared and what
+    // the customers' accounts cleared (see account-settled), so it agrees
+    // with Sales and with what each customer owes.
+    invoiceDues(sales).then((dues) => sales.reduce((sum, sale) => sum + (dues.get(sale.id)?.due ?? 0), 0)),
   ])
   // Customers owe: the shared rule (see customersOwing), so Home, Reports and
   // Check the books agree for every shop.

@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { markNotificationRead } from "@/app/actions/notifications"
 import { getNetworkMonitor } from "@/lib/network-status"
 import { useNotifications, type LiveNotification } from "@/store/notifications"
+import { onOtherTabChange, useLiveSync } from "@/store/live-sync"
 import { playChime, primeChime, showDeviceNotification } from "./alert-signals"
 
 /**
@@ -54,6 +55,8 @@ export function NotificationCenter({ initialUnread }: { initialUnread: number })
           unread: number
           latest: LiveNotification[]
           pricePending: ReturnType<typeof useNotifications.getState>["pricePending"]
+          /** Fingerprint of the shop's records; LiveSync redraws when it moves. */
+          pulse?: string | null
         }
         const firstLook = seen.current === null
         if (firstLook) {
@@ -83,7 +86,8 @@ export function NotificationCenter({ initialUnread }: { initialUnread: number })
             })
           }
         }
-        setLive(data)
+        setLive({ unread: data.unread, latest: data.latest, pricePending: data.pricePending })
+        if (data.pulse) useLiveSync.getState().setPulse(data.pulse)
       } catch {
         // A missed look is harmless; the next one catches up.
       } finally {
@@ -126,7 +130,10 @@ export function NotificationCenter({ initialUnread }: { initialUnread: number })
     }
     document.addEventListener("visibilitychange", onVisibility)
     window.addEventListener("online", poll)
+    // Something saved in another tab on this device: ask now, not in 5 seconds.
+    const stopTabs = onOtherTabChange(() => void poll())
     return () => {
+      stopTabs()
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", onVisibility)
       window.removeEventListener("online", poll)
