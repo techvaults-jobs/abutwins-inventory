@@ -1,0 +1,108 @@
+# Nightly production backup, with a restore drill.
+#
+# Every night at 02:00 in Lagos (and on demand from the Actions tab):
+#   1. dump the production database (read-only user), check every table is in it
+#   2. restore it into a throwaway Postgres and count every table against the
+#      live counts: a backup is only kept once it has been brought back
+#   3. keep it encrypted (AES-256) as a 90-day artifact, and, when the
+#      BACKUP_S3_* secrets are set, copy it off-site (S3, Cloudflare R2, …)
+#   4. if anything fails, open an issue so someone looks the same morning
+name: Nightly backup
+
+on:
+  schedule:
+    - cron: "0 1 * * *" # 01:00 UTC = 02:00 West Africa Time
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      scratch:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: drill
+          POSTGRES_PASSWORD: drill-throwaway
+          POSTGRES_DB: drill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U drill -d drill"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PROD_URL: ${{ secrets.PROD_DATABASE_URL_READONLY }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      PG_DUMP: /usr/lib/postgresql/18/bin/pg_dump
+      PG_RESTORE: /usr/lib/postgresql/18/bin/pg_restore
+      PSQL: /usr/lib/postgresql/18/bin/psql
+    steps:
+      - uses: actions/checkout@v7
+      - name: Postgres 18 tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Back up production
+        id: dump
+        run: |
+          if [ -z "$PROD_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::Set the PROD_DATABASE_URL_READONLY and BACKUP_PASSPHRASE secrets (docs/RELEASE-PLAYBOOK.md)."
+            exit 1
+          fi
+          KEEP=1000 bash scripts/backup-db.sh "$PROD_URL" backups nightly
+      - name: Restore drill
+        run: bash scripts/verify-backup.sh "${{ steps.dump.outputs.dump }}" "${{ steps.dump.outputs.manifest }}" "postgresql://drill:drill-throwaway@localhost:5432/drill"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nightly-backup-${{ steps.dump.outputs.stamp }}
+          path: backups/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Copy off-site
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+        run: |
+          if [ -z "$BUCKET" ]; then
+            echo "Off-site copy not set up (BACKUP_S3_* secrets). The 90-day artifact is the only copy." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          aws s3 cp backups/ "s3://$BUCKET/abutwins/$(date -u +%Y/%m)/" --recursive ${ENDPOINT:+--endpoint-url "$ENDPOINT"}
+          echo "Copied off-site to $BUCKET." >> "$GITHUB_STEP_SUMMARY"
+      - name: Summary
+        run: |
+          python3 - "${{ steps.dump.outputs.manifest }}" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          rows = m["rows"]
+          print(f"### Nightly backup ✅\n\n{m['tables']} tables · {sum(rows.values()):,} rows · {m['bytes']/1e6:.1f} MB · restore drill passed\n")
+          print("| Key table | Rows |\n|---|---|")
+          for t in ["Sale", "Payment", "Customer", "ImeiRecord", "StockReturn", "FinanceEntry", "AuditLog"]:
+              if t in rows: print(f"| {t} | {rows[t]:,} |")
+          PY
+      - name: Raise the alarm
+        if: failure()
+        uses: actions/github-script@v8
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Nightly backup FAILED (${new Date().toISOString().slice(0, 10)})`,
+              body: `The production backup or its restore drill failed: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}\n\nUntil this is fixed, take a backup by hand: \`npm run db:backup -- "<url>"\`.`,
+              labels: ["backup", "urgent"],
+            })

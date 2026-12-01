@@ -1,0 +1,7 @@
+node_modules
+.next
+public/sw.js
+public/swe-worker*
+package-lock.json
+prisma/migrations
+docs/*.docx

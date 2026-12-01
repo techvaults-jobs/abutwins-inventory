@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Runs before every `git push` (turn on with: npm run hooks:install).
+#
+# 1. Nobody pushes straight to main: changes go through a pull request, so the
+#    release gate runs before Railway sees them. (ALLOW_MAIN_PUSH=1 overrides,
+#    for an emergency, and is noted in the push output.)
+# 2. Types and lint must pass: the same checks the release gate starts with,
+#    caught here in seconds instead of on GitHub minutes later.
+set -euo pipefail
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ] && [ "${ALLOW_MAIN_PUSH:-}" != "1" ]; then
+    echo "✋ Not pushing straight to main. Push a branch and open a pull request:"
+    echo "     git push -u origin HEAD && gh pr create"
+    echo "   (Emergency only: ALLOW_MAIN_PUSH=1 git push)"
+    exit 1
+  fi
+done
+echo "Checking types and lint before the push…"
+npx tsc --noEmit
+npx eslint . --quiet
+echo "✅ Checks passed."

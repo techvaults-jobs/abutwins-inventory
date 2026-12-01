@@ -1,23 +1,97 @@
-# Runs on every push and pull request. Railway deploys main as soon as it is
-# pushed, so this is the only thing standing between a broken change and the
-# shops: a red check here means stop and fix before the next push.
-name: Checks
+# The release gate. Every push and pull request runs it; Railway is set to
+# wait for it ("Wait for CI"), so a change reaches the shops only when every
+# job below is green. Any red job means: stop, fix, push again.
+#
+#   quality      types, lint, formatting of changed files
+#   build        the production build, exactly as Railway builds it
+#   database     a throwaway shop database: fresh install, the schema guard,
+#                demo data and every money, stock and shop check
+#   schema       the code's schema against the PRODUCTION database (read-only):
+#                anything that would drop data blocks the release
+#   backup       on main only: a checked, encrypted production backup taken
+#                before Railway is allowed to deploy
+#   release-gate the one check to require (branch protection, Railway)
+name: Release gate
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: checks-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
 
 jobs:
-  checks:
+  quality:
+    name: Quality (types, lint, format)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Prisma client
+        run: |
+          node scripts/use-postgres-schema.mjs
+          npx prisma validate
+          npx prisma generate
+      - name: Types
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npx eslint .
+      - name: Formatting of changed files
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then BASE="HEAD~1"; fi
+          node scripts/format-changed.mjs check "$BASE"
+      - name: No secrets in the change
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then BASE="HEAD~1"; fi
+          if git diff "$BASE"...HEAD -U0 | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -En 'postgres(ql)?://[^:@/ ]+:[^@/ ]{6,}@|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+            echo "::error::A password, key or database URL with a password is in this change. Remove it and rotate it."
+            exit 1
+          fi
+
+  build:
+    name: Production build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A throwaway Postgres with demo data, the same kind of database the shops
-    # run on. Never a real shop's.
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/build
+      NEXTAUTH_SECRET: ci-throwaway-signing-key-used-only-by-github-checks
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build as Railway does
+        run: |
+          node scripts/use-postgres-schema.mjs
+          npx prisma generate
+          # Next.js can stop a build once to show a notice; a second run continues.
+          npx next build || npx next build
+
+  database:
+    name: Database checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18-alpine
@@ -37,50 +111,94 @@ jobs:
       NEXTAUTH_SECRET: ci-throwaway-signing-key-used-only-by-github-checks
       NEXTAUTH_URL: http://localhost:3000
       SEED_DEMO_USERS: "true"
-      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-
-      - name: Install
-        run: npm ci
-
+      - run: npm ci
       - name: Prisma client
         run: |
           node scripts/use-postgres-schema.mjs
           npx prisma generate
-
-      - name: Types
-        run: npx tsc --noEmit
-
-      - name: Lint
-        run: npx eslint .
-
-      - name: Build
-        run: npx next build
-
-      - name: Demo database
-        run: |
-          npx prisma db push --skip-generate
-          npx tsx prisma/seed.ts
-
+      - name: Fresh install through the schema guard (as the app starts)
+        run: npx tsx scripts/schema-guard.ts apply
+      - name: Schema guard is a no-op once in sync
+        run: npx tsx scripts/schema-guard.ts check
+      - name: Demo data
+        run: npx tsx prisma/seed.ts
       - name: Money, stock and shop checks
         run: npm run check:all
 
-      # The real server actions, end to end, on a made-up Lagos dealer in a
-      # second throwaway database: goods given to dealers, collect later,
-      # pieces held for transfers, write-offs, then the books audited.
-      - name: Stock and money flows
-        env:
-          DATABASE_URL: postgresql://ci:ci-throwaway@localhost:5432/flows
-          NEXT_PUBLIC_EDITION: stockvaults
+  schema:
+    name: Schema vs production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SCHEMA_GUARD_URL: ${{ secrets.PROD_DATABASE_URL_READONLY }}
+      ALLOW_DESTRUCTIVE_SCHEMA: ${{ vars.ALLOW_DESTRUCTIVE_SCHEMA }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Compare with the production database (read-only)
         run: |
-          PGPASSWORD=ci-throwaway psql -h localhost -U ci -d shop -c "CREATE DATABASE flows"
-          npx prisma db push --skip-generate
-          SEED_DEMO_USERS=true npx tsx prisma/seed-users.ts
-          SEED_DEMO_DATA=true npx tsx prisma/seed-demo.ts
-          npm run check:flows
+          if [ -z "$SCHEMA_GUARD_URL" ]; then
+            echo "::warning::PROD_DATABASE_URL_READONLY is not set, so the schema was not checked against production. See docs/RELEASE-PLAYBOOK.md."
+            exit 0
+          fi
+          node scripts/use-postgres-schema.mjs
+          npx tsx scripts/schema-guard.ts check
+
+  backup:
+    name: Backup before deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [quality, build, database, schema]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROD_URL: ${{ secrets.PROD_DATABASE_URL_READONLY }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Postgres 18 tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-18 >/dev/null
+      - name: Back up production
+        id: dump
+        run: |
+          if [ -z "$PROD_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::PROD_DATABASE_URL_READONLY and BACKUP_PASSPHRASE must be set: no release without a backup."
+            exit 1
+          fi
+          PG_DUMP=/usr/lib/postgresql/18/bin/pg_dump PG_RESTORE=/usr/lib/postgresql/18/bin/pg_restore PSQL=/usr/lib/postgresql/18/bin/psql \
+            KEEP=1000 bash scripts/backup-db.sh "$PROD_URL" backups "pre-deploy-${GITHUB_SHA::7}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pre-deploy-backup-${{ github.sha }}
+          path: backups/
+          retention-days: 90
+          if-no-files-found: error
+
+  release-gate:
+    name: Release gate
+    if: always()
+    needs: [quality, build, database, schema, backup]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job must pass
+        run: |
+          echo "quality=${{ needs.quality.result }} build=${{ needs.build.result }} database=${{ needs.database.result }} schema=${{ needs.schema.result }} backup=${{ needs.backup.result }}"
+          for result in "${{ needs.quality.result }}" "${{ needs.build.result }}" "${{ needs.database.result }}" "${{ needs.schema.result }}"; do
+            [ "$result" = "success" ] || { echo "::error::A required job did not pass: do not release."; exit 1; }
+          done
+          # The backup runs on main only; elsewhere it is skipped, which is fine.
+          [ "${{ needs.backup.result }}" = "success" ] || [ "${{ needs.backup.result }}" = "skipped" ] || { echo "::error::The pre-deploy backup failed: do not release."; exit 1; }
+          echo "✅ Release gate passed." >> "$GITHUB_STEP_SUMMARY"

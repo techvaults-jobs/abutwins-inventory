@@ -10,6 +10,17 @@
     "build": "next build",
     "start": "npm run deploy:start",
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "format:changed": "node scripts/format-changed.mjs write",
+    "format:check": "node scripts/format-changed.mjs check",
+    "verify": "npm run typecheck && npm run lint && npm run format:check",
+    "schema:check": "node scripts/use-postgres-schema.mjs && tsx scripts/schema-guard.ts check",
+    "release:check": "npm run verify && npm run schema:check && next build",
+    "db:backup": "bash scripts/backup-db.sh",
+    "db:verify-backup": "bash scripts/verify-backup.sh",
+    "smoke": "node scripts/smoke-test.mjs",
+    "deploy:rollback": "node scripts/railway-rollback.mjs",
+    "hooks:install": "git config core.hooksPath .githooks && echo \"Git hooks on: checks run before every push.\"",
     "setup": "prisma generate && prisma db push && prisma db seed",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
@@ -37,7 +48,7 @@
     "check:flows": "npm run check:dealers && npm run check:pickup && npm run check:transfer-reserve && npm run check:write-off && npm run check:totals",
     "check:all": "npm run check:actions && npm run check:concurrency && npm run check:branches && npm run check:day-closes && npm run check:payables && npm run check:uploads && npm run check:totals && npm run check:money-in && npm run check:branding && npm run check:batches && npm run check:packs",
     "deploy:build": "node scripts/use-postgres-schema.mjs && prisma generate && next build",
-    "deploy:start": "node scripts/use-postgres-schema.mjs && prisma generate && tsx scripts/heal-day-closes.ts && prisma db push --accept-data-loss && tsx prisma/seed-users.ts && next start",
+    "deploy:start": "node scripts/use-postgres-schema.mjs && prisma generate && tsx scripts/heal-day-closes.ts && tsx scripts/schema-guard.ts apply && tsx prisma/seed-users.ts && next start",
     "data:purge-demo": "tsx scripts/purge-demo-data.ts",
     "staff:owner": "tsx scripts/create-owner.ts",
     "staff:seed": "tsx scripts/create-staff.ts",
@@ -116,5 +127,8 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^3.25.76",
     "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2"
   }
 }

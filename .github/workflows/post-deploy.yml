@@ -1,0 +1,93 @@
+# After every Railway deploy: is the live shop really working?
+#
+# Railway reports each deploy back to GitHub. When one goes live this
+#   1. smoke-tests the live site (health + database, sign-in, API)
+#   2. passes  -> records the deployment as known-good (tag railway-good/<id>)
+#      fails   -> rolls back to the newest known-good deployment, checks again,
+#                 and opens an urgent issue with what failed
+# Railway itself keeps the old version when a new one fails to start; this
+# catches the deploys that start but are broken.
+name: Post-deploy check
+
+on:
+  deployment_status:
+  workflow_dispatch:
+
+concurrency:
+  group: post-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  SITE_URL: ${{ vars.SITE_URL || 'https://abutwinsvault.com' }}
+  RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+  RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+  RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
+  RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
+
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.deployment.environment, 'production') &&
+       (github.event.deployment_status.state == 'success' || github.event.deployment_status.state == 'failure'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Smoke test the live site
+        id: smoke
+        continue-on-error: true
+        run: node scripts/smoke-test.mjs "$SITE_URL" --wait 420
+
+      - name: Record as known-good
+        if: steps.smoke.outcome == 'success' && env.RAILWAY_API_TOKEN != ''
+        run: |
+          LIVE=$(node scripts/railway-rollback.mjs --live)
+          SHA="${{ github.event.deployment.sha || github.sha }}"
+          git tag -f "railway-good/$LIVE" "$SHA"
+          git push -f origin "refs/tags/railway-good/$LIVE"
+          echo "✅ Live and healthy. Deployment \`$LIVE\` recorded as known-good." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Roll back to the last known-good deployment
+        id: rollback
+        if: steps.smoke.outcome == 'failure' && github.event.deployment_status.state == 'success'
+        run: |
+          if [ -z "$RAILWAY_API_TOKEN" ]; then echo "::error::RAILWAY_API_TOKEN is not set: cannot roll back automatically."; exit 1; fi
+          export KNOWN_GOOD=$(git for-each-ref --sort=-creatordate --format='%(refname:strip=3)' 'refs/tags/railway-good/' | paste -sd, -)
+          node scripts/railway-rollback.mjs
+          node scripts/smoke-test.mjs "$SITE_URL" --wait 420
+
+      - name: Raise the alarm
+        if: steps.smoke.outcome == 'failure'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const rolled = "${{ steps.rollback.outcome }}"
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Deploy of ${(context.payload.deployment?.sha || context.sha).slice(0, 7)} failed its live check`,
+              labels: ["deploy", "urgent"],
+              body: [
+                `The live site did not pass the smoke test after the deploy: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+                "",
+                rolled === "success"
+                  ? "It was rolled back automatically to the last known-good deployment, and the site passes again."
+                  : rolled === "skipped"
+                    ? "Railway reported the deploy as failed, so the earlier version stayed live. Check the Railway build and deploy logs."
+                    : "**The automatic rollback did not succeed. Roll back by hand now: Railway → abutwins-inventory → Deployments → last good one → Rollback.**",
+                "",
+                "See docs/RELEASE-PLAYBOOK.md → If a deploy goes wrong.",
+              ].join("\n"),
+            })
+            if (rolled !== "success" && rolled !== "skipped") core.setFailed("Site is broken and was not rolled back.")

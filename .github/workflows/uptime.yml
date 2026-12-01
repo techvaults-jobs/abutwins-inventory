@@ -1,0 +1,53 @@
+# Is the shop up? Every 15 minutes, all day.
+# Down -> one "Site down" issue (not one per check). Back up -> closed with a note.
+name: Uptime watch
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Smoke test
+        id: smoke
+        continue-on-error: true
+        run: node scripts/smoke-test.mjs "${{ vars.SITE_URL || 'https://abutwinsvault.com' }}" --wait 90 | tee smoke.txt
+      - name: Open or close the outage issue
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require("fs")
+            const down = "${{ steps.smoke.outcome }}" === "failure"
+            const { data: open } = await github.rest.issues.listForRepo({ owner: context.repo.owner, repo: context.repo.repo, labels: "outage", state: "open" })
+            const report = fs.existsSync("smoke.txt") ? fs.readFileSync("smoke.txt", "utf8") : ""
+            if (down && open.length === 0) {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo, labels: ["outage", "urgent"],
+                title: `Site down since ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`,
+                body: "```\n" + report + "\n```\nSee docs/RELEASE-PLAYBOOK.md → If the site is down.",
+              })
+              core.setFailed("Site is down.")
+            } else if (down) {
+              core.setFailed("Site is still down.")
+            } else {
+              for (const issue of open) {
+                await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number, body: "✅ Back up:\n```\n" + report + "\n```" })
+                await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number, state: "closed" })
+              }
+            }

@@ -3,10 +3,15 @@ builder = "NIXPACKS"
 buildCommand = "node scripts/use-postgres-schema.mjs && npx prisma generate && npm run build"
 
 [deploy]
+# The schema guard replaces `prisma db push --accept-data-loss`. It applies
+# changes that only add (new tables, columns, enum values) and refuses any that
+# would drop data, so a deploy of older or wrong code fails its health check
+# and Railway keeps the running version, instead of deleting tables. A planned
+# destructive change needs ALLOW_DESTRUCTIVE_SCHEMA set to its fingerprint.
 # The day-close heal runs before the schema push (it clears duplicates so the
 # unique shop+day rule can go on). On a brand-new empty database there is no
 # table to heal yet, so its failure there must not stop the start.
-startCommand = "node scripts/use-postgres-schema.mjs && npx prisma generate && (npx tsx scripts/heal-day-closes.ts || echo 'Nothing to heal yet (new database?), carrying on') && npx prisma db push --accept-data-loss && npx tsx prisma/seed-users.ts && npm start"
+startCommand = "node scripts/use-postgres-schema.mjs && npx prisma generate && (npx tsx scripts/heal-day-closes.ts || echo 'Nothing to heal yet (new database?), carrying on') && npx tsx scripts/schema-guard.ts apply && npx tsx prisma/seed-users.ts && npm start"
 healthcheckPath = "/api/health"
 healthcheckTimeout = 300
 restartPolicyType = "ON_FAILURE"
