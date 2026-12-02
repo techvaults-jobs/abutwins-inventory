@@ -39,4 +39,11 @@ chmod 700 "$RUNNER"
 
 "$SCHTASKS" /Create /F /TN "$TASK" /SC DAILY /ST 02:00 \
   /TR "wsl.exe -d $DISTRO -e bash -lc '$RUNNER'"
+# schtasks cannot set these itself: run at the next start-up if 02:00 was
+# missed, run on battery, and wake the computer from sleep to do it.
+(cd /mnt/c && /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "
+  \$s = (Get-ScheduledTask -TaskName '$TASK').Settings
+  \$s.StartWhenAvailable = \$true; \$s.DisallowStartIfOnBatteries = \$false
+  \$s.StopIfGoingOnBatteries = \$false; \$s.WakeToRun = \$true
+  Set-ScheduledTask -TaskName '$TASK' -Settings \$s | Out-Null")
 echo "Installed: \"$TASK\" runs every night at 02:00. Results: ~/abutwins-backups/backup.log"
