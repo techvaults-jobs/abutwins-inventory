@@ -2,7 +2,9 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { getSupplier, getSupplierOpening, removeSupplier, updateSupplier } from "@/app/actions/parties"
 import { EditDetailsButton } from "@/components/edit-details-button"
-import { canHardDelete } from "@/lib/rbac"
+import { canHardDelete, canManageFinance } from "@/lib/rbac"
+import { listPayingBanks } from "@/lib/supplier-pay"
+import { SupplierPayPanel, type PayShop } from "./supplier-pay-panel"
 import { requireUser } from "@/lib/session"
 import { SupplierOpeningCard } from "./supplier-opening-card"
 import { SupplierBillsDownload } from "./supplier-bills-download"
@@ -40,6 +42,23 @@ export default async function SupplierDetailPage({
     supplier.purchases.length === 0 &&
     supplier.imeiRecords.length === 0 &&
     !supplier.openingBills.length
+
+  // The account as it stands today, whatever period is picked below: what we
+  // owe on each shop's unpaid bills, oldest first, for Pay supplier.
+  const [payingBanks, canPay] = await Promise.all([listPayingBanks(me), canManageFinance(me.role)])
+  const shopsOwed = new Map<string, PayShop>()
+  let accountNet = -money(supplier.creditBalance)
+  for (const row of [...supplier.purchases].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
+    const bal = purchaseBalance(row)
+    accountNet += bal.owed - bal.surplus
+    if (bal.owed <= 0.005) continue
+    const shop = shopsOwed.get(row.branchId) ?? { id: row.branchId, name: row.branch.name || row.branch.code, owed: 0, bills: [] }
+    shop.owed += bal.owed
+    shop.bills.push({ id: row.id, invoiceNumber: row.invoiceNumber, owed: bal.owed, date: formatDate(row.createdAt) })
+    shopsOwed.set(row.branchId, shop)
+  }
+  const accountOwed = Math.max(0, accountNet)
+  const accountCredit = Math.max(0, -accountNet)
 
   const purchases = supplier.purchases.filter((row) => period.holds(row.createdAt))
   const openingBills = supplier.openingBills.filter((row) => period.holds(row.createdAt))
@@ -167,16 +186,48 @@ export default async function SupplierDetailPage({
         }
       />
 
-      {opening && !supplier.name.toLowerCase().includes("opening stock") ? (
-        <SupplierOpeningCard
-          supplierId={supplier.id}
-          supplierName={supplier.name}
-          opening={opening.amount}
-          paidOnIt={opening.paidOnIt}
-          bills={opening.bills}
-          canChange={opening.canChange}
-        />
-      ) : null}
+      {supplier.isOpeningStock ? null : (
+        <div className="grid gap-4 md:grid-cols-3">
+          <div className="space-y-4">
+            <div className="surface-card p-5">
+              <p className="text-sm text-muted-foreground">Balance</p>
+              <p className={`text-2xl font-semibold tabular-nums ${accountOwed > 0.005 ? "text-warning" : accountCredit > 0.005 ? "text-success" : ""}`}>
+                {accountOwed > 0.005 ? formatValueOwingMinus(accountOwed) : formatValueOwingPlus(accountCredit)}
+              </p>
+              <p className="text-sm font-medium">
+                {accountOwed > 0.005 ? "We owe them" : accountCredit > 0.005 ? "They owe us" : "Nothing owed either way"}
+              </p>
+              <p className="text-xs text-muted-foreground">A minus means we owe them. No sign means they owe us.</p>
+              {accountOwed > 0.005 ? (
+                <p className="text-xs text-muted-foreground">
+                  On {[...shopsOwed.values()].reduce((sum, row) => sum + row.bills.length, 0)} unpaid bill
+                  {[...shopsOwed.values()].reduce((sum, row) => sum + row.bills.length, 0) === 1 ? "" : "s"}
+                  {money(supplier.creditBalance) > 0.005 ? `, less ${formatCurrency(money(supplier.creditBalance))} send-back credit` : ""}
+                </p>
+              ) : null}
+            </div>
+            {opening ? (
+              <SupplierOpeningCard
+                supplierId={supplier.id}
+                supplierName={supplier.name}
+                opening={opening.amount}
+                paidOnIt={opening.paidOnIt}
+                bills={opening.bills}
+                canChange={opening.canChange}
+              />
+            ) : null}
+          </div>
+          <div className="self-start md:col-span-2">
+            <SupplierPayPanel
+              supplierId={supplier.id}
+              supplierName={supplier.name}
+              shops={[...shopsOwed.values()]}
+              banks={payingBanks}
+              canPay={canPay}
+            />
+          </div>
+        </div>
+      )}
 
       <Toolbar className="justify-between">
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">

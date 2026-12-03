@@ -132,16 +132,70 @@ async function countDifferences(branchId: string | null, window?: { from: string
       ...(branchId ? { branchId } : {}),
       ...(window ? { businessDate: { gte: window.from, lte: window.to } } : {}),
     },
-    select: { quantity: true, product: { select: { costPrice: true } } },
+    select: {
+      quantity: true,
+      productId: true,
+      reference: true,
+      businessDate: true,
+      branch: { select: { name: true } },
+      product: { select: { costPrice: true } },
+    },
   })
+  // Each move is valued at the unit cost its count saved on that item's line,
+  // so the figure here is the one printed on the count report. Today's cost is
+  // used only for a line that saved none (no difference on it any more).
+  const suffixes = [...new Set(rows.map((row) => countRefOf(row.reference)).filter((ref): ref is string => Boolean(ref)))]
+  const recons = suffixes.length
+    ? await prisma.reconciliation.findMany({
+        where: { OR: suffixes.map((ref) => ({ id: { endsWith: ref } })) },
+        select: { id: true, approvedAt: true, items: { select: { productId: true, variance: true, varianceValue: true } } },
+      })
+    : []
+  const reconOf = new Map(recons.map((row) => [row.id.slice(-6), row]))
+  const unitCost = new Map<string, number>()
+  for (const recon of recons) {
+    for (const item of recon.items) {
+      if (item.variance !== 0) unitCost.set(`${recon.id.slice(-6)}:${item.productId}`, money(item.varianceValue) / item.variance)
+    }
+  }
   let found = 0
   let lost = 0
+  const byCount = new Map<string, { ref: string; reconId: string | null; shop: string; date: string; found: number; lost: number }>()
   for (const row of rows) {
-    const value = row.quantity * money(row.product.costPrice)
-    if (value >= 0) found += value
-    else lost += -value
+    const ref = countRefOf(row.reference)
+    const unit = (ref ? unitCost.get(`${ref}:${row.productId}`) : undefined) ?? money(row.product.costPrice)
+    const value = row.quantity * unit
+    const key = ref ?? `other:${row.businessDate}`
+    const count = byCount.get(key) ?? {
+      ref: ref ?? "",
+      reconId: ref ? reconOf.get(ref)?.id ?? null : null,
+      shop: row.branch.name,
+      date: row.businessDate,
+      found: 0,
+      lost: 0,
+    }
+    if (row.businessDate < count.date) count.date = row.businessDate
+    if (value >= 0) {
+      found += value
+      count.found += value
+    } else {
+      lost += -value
+      count.lost += -value
+    }
+    byCount.set(key, count)
   }
-  return { found, lost, net: found - lost }
+  return {
+    found,
+    lost,
+    net: found - lost,
+    counts: [...byCount.values()].filter((row) => row.found >= 0.5 || row.lost >= 0.5).sort((a, b) => a.date.localeCompare(b.date)),
+  }
+}
+
+/** "Stock count abc123" or "Stock count abc123 corrected" → "abc123". */
+function countRefOf(reference: string | null) {
+  const match = reference?.match(/^Stock count (\S{6})/)
+  return match ? match[1] : null
 }
 
 /** Everything after the chosen day: its end, in West Africa Time. */
@@ -667,28 +721,33 @@ async function buildBalanceSheet(user: Viewer, asOfInput?: string) {
     },
     {
       key: "kept",
-      label: "Profit kept since the start",
-      hint: "Sales less what the goods cost, less approved shop bills. The same as Profit & loss over the whole time.",
-      amount: kept,
+      label: "Retained profit",
+      hint: "Profit kept since the start: sales less what the goods cost, less approved shop bills, less any net stock shortage on counts. The same as Profit & loss over the whole time.",
+      amount: kept - Math.max(0, -counts.net),
       href: "/accounts/profit-and-loss",
       children: [
         { label: "Sales, after returns", amount: sales },
         { label: "Less cost of the goods sold", amount: -costSold },
         { label: "Less approved shop bills", amount: -profitToDate.expenses },
-      ],
-    },
-    {
-      key: "counts",
-      label: "Stock found less stock missing on counts",
-      hint: "Every approved stock count, at cost.",
-      amount: counts.net,
-      href: "/accounts/corrections#counts",
-      children: [
-        { label: "Found on counts", amount: counts.found },
-        { label: "Missing on counts", amount: -counts.lost },
+        ...(counts.net < -0.5 ? [{ label: "Less net stock shortage on counts", amount: counts.net }] : []),
       ],
     },
   ]
+  // A net excess on counts is not profit: it is stock found, added to the
+  // inventory at cost and carried in equity as a stock surplus.
+  if (counts.net > 0.5) {
+    equity.push({
+      key: "counts",
+      label: "Stock surplus on counts",
+      hint: "Stock found on approved counts beyond what went missing, at cost. It raised the stock on the shelf, so it is carried here, not as profit.",
+      amount: counts.net,
+      href: "/accounts/corrections#counts",
+      children: [
+        { label: "Stock excess on counts", amount: counts.found },
+        { label: "Less stock shortage on counts", amount: -counts.lost },
+      ],
+    })
+  }
   if (moved.count > 0) {
     equity.push({
       key: "transfers",
@@ -847,10 +906,18 @@ async function profitAndLossFor(window: { from: string; to: string; start: Date;
     grossMargin: netSales > 0 ? (gross / netSales) * 100 : 0,
     expenses: [...byCategory.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
     operating,
+    // The client's rule for stock counts: excess and shortage are netted. A
+    // net shortage is a loss and comes off the net profit; a net excess is
+    // not profit: it raises the closing stock (inventory) as a stock surplus.
     countsFound: counts.found,
     countsLost: counts.lost,
-    net: gross - operating + counts.net,
-    netMargin: netSales > 0 ? ((gross - operating + counts.net) / netSales) * 100 : 0,
+    countsNet: counts.net,
+    stockShortage: Math.max(0, -counts.net),
+    stockSurplus: Math.max(0, counts.net),
+    countList: counts.counts,
+    operatingProfit: gross - operating,
+    net: gross - operating - Math.max(0, -counts.net),
+    netMargin: netSales > 0 ? ((gross - operating - Math.max(0, -counts.net)) / netSales) * 100 : 0,
     byShop: profit.byShop,
     mismatched: profit.mismatched,
   }

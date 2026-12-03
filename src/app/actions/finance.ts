@@ -10,7 +10,7 @@ import { shiftStock } from "@/lib/concurrency"
 import { shopError } from "@/lib/shop-speak"
 import { branchFilter, canReachBranch, OTHER_SHOP, resolveWritableShopId, viewBranchFilter } from "@/lib/branch-scope"
 import { requireUser } from "@/lib/session"
-import { canApprove, canHardDelete, canManageFinance, canManageStaff, canEditLetterhead, canSeeAllBranches, canSetOpeningMoney, canSeeProfit, isShopOwner, scopedBranchId } from "@/lib/rbac"
+import { canApprove, canHardDelete, canManageFinance, canManageStaff, canEditLetterhead, canSeeAllBranches, canSeeCost, canSetOpeningMoney, canSeeProfit, isShopOwner, scopedBranchId } from "@/lib/rbac"
 import { can } from "@/lib/permissions"
 import { isLetterheadKey } from "@/lib/letterhead"
 import { formatCurrency, generateDocNumber, money } from "@/lib/utils"
@@ -1590,6 +1590,116 @@ export async function getReconciliations() {
     orderBy: { createdAt: "desc" },
   })
 }
+
+/**
+ * One stock count as a report: system stock value, the excess and shortage it
+ * found, the net, and the value counted on the shelf, with every item behind
+ * them. The client: "a report model, where all system stock value will show,
+ * excess counted value shown, stock shortage value and the net stock value.
+ * Upon approval the report should be extractable and printable."
+ *
+ * Each line is valued at the unit cost the count saved for it, the same value
+ * the profit and loss and the balance sheet use, so the report and the books
+ * agree to the naira. A line with no difference saved no cost and uses the
+ * item's cost today. Staff who do not see cost see selling prices instead.
+ */
+export async function getReconciliationReport(id: string) {
+  const user = await requireUser()
+  if (!(await can(user.role, "view.reconciliation"))) return null
+  const recon = await prisma.reconciliation.findUnique({
+    where: { id },
+    include: {
+      branch: { select: { id: true, name: true, code: true } },
+      user: { select: { name: true } },
+      items: {
+        include: {
+          product: {
+            select: {
+              name: true,
+              sku: true,
+              storage: true,
+              costPrice: true,
+              sellingPrice: true,
+              category: { select: { name: true } },
+              brand: { select: { name: true } },
+            },
+          },
+        },
+      },
+    },
+  })
+  if (!recon) return null
+  if (!(await canReachBranch(user, recon.branchId))) return null
+  const atCost = canSeeCost(user.role)
+  const [approver, approval, mayApprove] = await Promise.all([
+    recon.approvedBy ? prisma.user.findUnique({ where: { id: recon.approvedBy }, select: { name: true } }) : Promise.resolve(null),
+    prisma.approval.findFirst({ where: { type: "RECONCILIATION", entityId: recon.id }, orderBy: { requestedAt: "desc" }, select: { id: true, status: true } }),
+    canApprove(user.role),
+  ])
+
+  const lines = recon.items
+    .map((item) => {
+      const unit = atCost
+        ? item.variance !== 0
+          ? money(item.varianceValue) / item.variance
+          : money(item.product.costPrice)
+        : money(item.product.sellingPrice)
+      return {
+        id: item.id,
+        name: [item.product.name, item.product.storage].filter(Boolean).join(" "),
+        sku: item.product.sku,
+        brand: item.product.brand?.name ?? "",
+        category: item.product.category?.name ?? "Not set",
+        expected: item.expectedQty,
+        counted: item.countedQty,
+        variance: item.variance,
+        unit,
+        expectedValue: item.expectedQty * unit,
+        countedValue: item.countedQty * unit,
+        varianceValue: item.variance * unit,
+        reason: item.reason,
+      }
+    })
+    .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name))
+
+  const sum = (rows: typeof lines, pick: (row: (typeof lines)[number]) => number) => rows.reduce((total, row) => total + pick(row), 0)
+  const excess = lines.filter((row) => row.variance > 0)
+  const shortage = lines.filter((row) => row.variance < 0)
+  const systemValue = sum(lines, (row) => row.expectedValue)
+  const excessValue = sum(excess, (row) => row.varianceValue)
+  const shortageValue = -sum(shortage, (row) => row.varianceValue)
+  return {
+    id: recon.id,
+    ref: recon.id.slice(-6).toUpperCase(),
+    status: recon.status,
+    shop: recon.branch.name,
+    shopCode: recon.branch.code,
+    notes: recon.notes,
+    countedBy: recon.user.name ?? "Not recorded",
+    countedAt: recon.createdAt.toISOString(),
+    approvedBy: approver?.name ?? null,
+    approvedAt: recon.approvedAt?.toISOString() ?? null,
+    pendingApprovalId: approval?.status === "PENDING" && mayApprove ? approval.id : null,
+    atCost,
+    lines,
+    excess,
+    shortage,
+    summary: {
+      items: lines.length,
+      systemUnits: sum(lines, (row) => row.expected),
+      countedUnits: sum(lines, (row) => row.counted),
+      excessUnits: sum(excess, (row) => row.variance),
+      shortageUnits: -sum(shortage, (row) => row.variance),
+      systemValue,
+      excessValue,
+      shortageValue,
+      netValue: excessValue - shortageValue,
+      countedValue: systemValue + excessValue - shortageValue,
+    },
+  }
+}
+
+export type ReconciliationReport = NonNullable<Awaited<ReturnType<typeof getReconciliationReport>>>
 
 export async function startReconciliation(formData: FormData) {
   const user = await requireUser()

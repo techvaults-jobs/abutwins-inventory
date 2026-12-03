@@ -1,3 +1,5 @@
+import Link from "next/link"
+import { FileText } from "lucide-react"
 import { getInventory } from "@/app/actions/imei"
 import { getReconciliations } from "@/app/actions/finance"
 import { getBranches } from "@/app/actions/parties"
@@ -64,38 +66,50 @@ export default async function ReconciliationPage() {
         <h2 className="text-sm font-semibold tracking-tight">Past stock counts</h2>
         <div className="grid gap-4 md:grid-cols-2">
           {rows.map((row) => {
-            // Saved counts carry their totals at cost; everyone but the CEO sees pieces.
-            const expected = atCost ? money(row.totalExpected) : row.items.reduce((sum, item) => sum + item.expectedQty, 0)
-            const counted = atCost ? money(row.totalCounted) : row.items.reduce((sum, item) => sum + item.countedQty, 0)
-            const variance = atCost ? money(row.variance) : counted - expected
-            const show = (value: number) => (atCost ? formatCurrency(value) : `${value.toLocaleString("en-NG")} pcs`)
+            // Saved counts carry their values at cost; everyone but the CEO sees pieces.
+            const expectedUnits = row.items.reduce((sum, item) => sum + item.expectedQty, 0)
+            const excessUnits = row.items.reduce((sum, item) => sum + Math.max(0, item.variance), 0)
+            const shortageUnits = row.items.reduce((sum, item) => sum + Math.max(0, -item.variance), 0)
+            // The same unit cost the report and the books use: the one the count saved.
+            const unitOf = (item: (typeof row.items)[number]) =>
+              item.variance !== 0 ? money(item.varianceValue) / item.variance : money(item.product.costPrice)
+            const excessValue = row.items.reduce((sum, item) => sum + (item.variance > 0 ? money(item.varianceValue) : 0), 0)
+            const shortageValue = row.items.reduce((sum, item) => sum + (item.variance < 0 ? -money(item.varianceValue) : 0), 0)
+            const systemValue = row.items.reduce((sum, item) => sum + item.expectedQty * unitOf(item), 0)
+            const show = (value: number, pieces: number, sign = "") =>
+              atCost ? `${sign}${formatCurrency(value)}` : `${sign}${pieces.toLocaleString("en-NG")} pcs`
+            const net = atCost ? excessValue - shortageValue : excessUnits - shortageUnits
             const offLines = row.items.filter((item) => item.variance !== 0)
 
             return (
               <div key={row.id} className="surface-card space-y-3 p-5">
                 <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-medium">{row.branch.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {formatDate(row.createdAt)} · Counted by {row.user.name}
+                      {formatDate(row.createdAt)} · Counted by {row.user.name} · <span className="font-mono">{row.id.slice(-6).toUpperCase()}</span>
                     </p>
                   </div>
                   <StatusBadge value={row.status} />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-sm">
-                  <div>
-                    <p className="eyebrow">On the system</p>
-                    <p className="num font-medium">{show(expected)}</p>
+                <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                  <div className="min-w-0">
+                    <p className="eyebrow">System stock</p>
+                    <p className="num truncate font-medium">{show(systemValue, expectedUnits)}</p>
                   </div>
-                  <div>
-                    <p className="eyebrow">Counted</p>
-                    <p className="num font-medium">{show(counted)}</p>
+                  <div className="min-w-0">
+                    <p className="eyebrow">Excess</p>
+                    <p className="num truncate font-medium text-success">{show(excessValue, excessUnits, "+")}</p>
                   </div>
-                  <div>
-                    <p className="eyebrow">Difference</p>
-                    <p className={`num font-semibold ${variance > 0 ? "text-success" : variance < 0 ? "text-danger" : ""}`}>
-                      {variance > 0 ? `+${show(variance)}` : show(variance)}
+                  <div className="min-w-0">
+                    <p className="eyebrow">Shortage</p>
+                    <p className="num truncate font-medium text-danger">{show(shortageValue, shortageUnits, "−")}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="eyebrow">{net < 0 ? "Net shortage" : "Net excess"}</p>
+                    <p className={`num truncate font-semibold ${net > 0 ? "text-success" : net < 0 ? "text-danger" : ""}`}>
+                      {atCost ? (net > 0 ? `+${formatCurrency(net)}` : net < 0 ? `−${formatCurrency(-net)}` : formatCurrency(0)) : `${net > 0 ? "+" : ""}${net} pcs`}
                     </p>
                   </div>
                 </div>
@@ -116,6 +130,18 @@ export default async function ReconciliationPage() {
                   {offLines.length === 0 ? (
                     <p className="font-medium text-success">Count matches the system.</p>
                   ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                  <p className="text-xs text-muted-foreground">
+                    {row.status === "APPROVED" ? "Approved: ready to print and download." : row.status === "REJECTED" ? "Rejected: the shelf did not change." : "Waiting for a manager to approve."}
+                  </p>
+                  <Link
+                    href={`/reconciliation/${row.id}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/5"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden /> Open report
+                  </Link>
                 </div>
               </div>
             )

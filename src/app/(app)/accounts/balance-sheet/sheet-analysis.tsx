@@ -113,6 +113,22 @@ export function SheetAnalysis({ sheet, analysis: a }: { sheet: BalanceSheet; ana
               <p className="text-sm text-muted-foreground">Nothing is owed to suppliers.</p>
             )}
           </Note>
+
+          <Note id="5" title="Owner's equity" total={sheet.totalEquity} subtitle="What the owner's share is made of">
+            <div className="space-y-3">
+              {sheet.equity.map((row) => (
+                <div key={row.key}>
+                  <div className="flex items-baseline justify-between gap-3 text-sm font-medium">
+                    <span>{row.label}</span>
+                    <span className={cn("whitespace-nowrap tabular-nums", row.amount < -0.5 && "text-danger")}>{naira(row.amount)}</span>
+                  </div>
+                  {row.children?.length ? (
+                    <NoteTable rows={row.children.map((child) => [<span key="l" className="pl-3 text-muted-foreground">{child.label}</span>, naira(child.amount)])} />
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </Note>
         </div>
       </section>
     </>

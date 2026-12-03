@@ -30,7 +30,7 @@ import { earlierReturnMoney, overLimit, refundSplit, returnedSoFar, returnQtyOf,
 import { watBounds, watDayKey } from "@/lib/lagos-day"
 import { getAppSettings } from "@/lib/settings"
 import { healOpeningStockBills } from "@/lib/opening-stock-money"
-import { isOpeningStockPurchase, purchaseBalance, SUPPLIER_PAYMENT_NOTE } from "@/lib/purchase-money"
+import { isOpeningStockPurchase, payablePurchaseWhere, purchaseBalance, SUPPLIER_PAYMENT_NOTE } from "@/lib/purchase-money"
 import { isSupplierReturnableStatus, supplierReturnMoneyPlan } from "@/lib/vendor-return"
 import { backfillSupplierReturnLines, recordSupplierReturnLine } from "@/lib/supplier-returns"
 import { assertCashAvailable } from "@/lib/shop-cash"
@@ -726,6 +726,146 @@ export async function payPurchase(formData: FormData) {
   refreshOps()
   revalidatePath(`/purchases/${id}`)
   return { success: true }
+}
+
+/**
+ * Pay a supplier on their account, the way a customer pays on theirs.
+ *
+ * The client: "enable the payment model here at the suppliers interface, just
+ * the customer account." Staff type cash, bank, or both, once, on the
+ * supplier's page; the money is spread over that shop's unpaid bills, oldest
+ * first, so nobody has to open each bill and split the money by hand.
+ *
+ * Each bill gets the same money line Pay supplier writes on that bill (bill
+ * number first in the description), so Money in and out, the till, the bank,
+ * Check the books and Undo on the bill all treat it exactly as before. Never
+ * more than is owed: a supplier is not paid ahead on this screen.
+ */
+export async function paySupplierAccount(formData: FormData) {
+  const user = await requireUser()
+  if (!(await canManageFinance(user.role))) return { error: "You are not allowed to pay suppliers. Ask accounts." }
+  const supplierId = String(formData.get("supplierId") || "")
+  const branchId = String(formData.get("branchId") || "")
+  const cash = Math.max(0, Math.round(Number(formData.get("cashAmount") || 0)))
+  const bank = Math.max(0, Math.round(Number(formData.get("bankAmount") || 0)))
+  const bankAccountId = String(formData.get("bankAccountId") || "")
+  const reference = String(formData.get("paymentReference") || "").trim().slice(0, 120)
+  if (!supplierId) return { error: "Supplier missing. Open their page again." }
+  if (!branchId) return { error: "Pick the shop whose bills this payment is for." }
+  if (!Number.isFinite(cash) || !Number.isFinite(bank) || cash + bank <= 0) {
+    return { error: "Type the cash paid, the bank transfer, or both." }
+  }
+  if (!(await canReachBranch(user, branchId))) return { error: OTHER_SHOP }
+
+  // A transfer must name the bank it left, and that bank must be this shop's.
+  let bankChannel: { bankAccountId: string | null; from: string } | null = null
+  if (bank > 0) {
+    const channel = await resolveSupplierPayChannel(user, "TRANSFER", bankAccountId)
+    if ("error" in channel) return { error: channel.error }
+    const owner = await prisma.bankAccount.findUnique({ where: { id: channel.bankAccountId! }, select: { branchId: true } })
+    if (owner?.branchId !== branchId) return { error: "That bank account belongs to another shop. Pick one of this shop's banks." }
+    bankChannel = { bankAccountId: channel.bankAccountId, from: channel.from }
+  }
+
+  await healOpeningStockBills()
+  const supplier = await prisma.supplier.findUnique({ where: { id: supplierId }, select: { id: true, name: true } })
+  if (!supplier) return { error: "We could not find that supplier." }
+  const bills = (
+    await prisma.purchase.findMany({
+      where: { ...payablePurchaseWhere, supplierId, branchId },
+      include: { openingStock: true },
+      orderBy: { createdAt: "asc" },
+    })
+  )
+    .filter((row) => !isOpeningStockPurchase(row))
+    .map((row) => ({ row, owed: purchaseBalance(row).owed }))
+    .filter((bill) => bill.owed > 0.005)
+  const totalOwed = bills.reduce((sum, bill) => sum + bill.owed, 0)
+  if (totalOwed <= 0.005) return { error: "Nothing is owed to this supplier at this shop. There is no bill to pay." }
+  if (cash + bank > totalOwed + 0.005) {
+    return {
+      error: `That is more than we owe ${supplier.name} at this shop. We owe ${formatCurrency(totalOwed)}: type that or less.`,
+    }
+  }
+  // Cash leaves this shop's till, so it must be there.
+  if (cash > 0) {
+    const cashGate = await assertCashAvailable(branchId, cash)
+    if (!cashGate.ok) return { error: cashGate.error }
+  }
+
+  // Oldest bill first: bank money, then cash, each bill filled before the next.
+  const pots: Array<{ account: "BANK" | "CASH"; left: number }> = [
+    { account: "BANK", left: bank },
+    { account: "CASH", left: cash },
+  ]
+  const slices: Array<{ bill: (typeof bills)[number]["row"]; account: "BANK" | "CASH"; amount: number }> = []
+  for (const bill of bills) {
+    let room = bill.owed
+    for (const pot of pots) {
+      if (room <= 0.005) break
+      if (pot.left <= 0.005) continue
+      const take = Math.min(room, pot.left)
+      slices.push({ bill: bill.row, account: pot.account, amount: Math.round(take * 100) / 100 })
+      room -= take
+      pot.left -= take
+    }
+  }
+  const payRef = generateDocNumber("SPAY")
+  const billsPaid = [...new Set(slices.map((slice) => slice.bill.invoiceNumber))]
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      for (const slice of slices) {
+        const paid = await tx.purchase.update({
+          where: { id: slice.bill.id },
+          data: { paidAmount: { increment: slice.amount }, paymentMethod: slice.account === "CASH" ? "CASH" : "TRANSFER" },
+          select: { paidAmount: true, totalAmount: true, returnedAmount: true, shippingFee: true, invoiceNumber: true },
+        })
+        if (money(paid.paidAmount) > purchaseBalance(paid).remaining + 0.005) {
+          throw new ConflictError(`${paid.invoiceNumber} was paid by someone else while you were typing. Open the supplier again to see what is still owed.`)
+        }
+        await tx.financeEntry.create({
+          data: {
+            branchId,
+            account: slice.account,
+            bankAccountId: slice.account === "BANK" ? bankChannel?.bankAccountId ?? null : null,
+            type: "EXPENSE",
+            amount: slice.amount.toFixed(2),
+            reference: payRef,
+            description: `${SUPPLIER_PAYMENT_NOTE}${slice.bill.invoiceNumber} · ${supplier.name}${reference ? ` · ${reference}` : ""}`,
+          },
+        })
+      }
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "CREATE",
+          entityType: "SupplierAccountPayment",
+          entityId: payRef,
+          newValue: JSON.stringify({
+            supplier: supplier.name,
+            cash,
+            bank,
+            paidFrom: [cash > 0 ? "cash" : null, bankChannel?.from ?? null].filter(Boolean),
+            reference: reference || null,
+            spread: slices.map((slice) => ({ bill: slice.bill.invoiceNumber, account: slice.account, amount: slice.amount })),
+          }),
+          branchId,
+        },
+      })
+    })
+  } catch (error) {
+    return { error: shopError(error, "Could not record this supplier payment.") }
+  }
+
+  refreshOps()
+  revalidatePath("/suppliers")
+  revalidatePath(`/suppliers/${supplierId}`)
+  for (const id of new Set(slices.map((slice) => slice.bill.id))) revalidatePath(`/purchases/${id}`)
+  return {
+    success: true,
+    message: `${formatCurrency(cash + bank)} paid to ${supplier.name}, on ${billsPaid.length === 1 ? billsPaid[0] : `${billsPaid.length} bills, oldest first`}. It shows on Money in and out.`,
+  }
 }
 
 /**

@@ -6,10 +6,11 @@ import { getBookErrors } from "@/app/actions/books"
 import { AsOfPicker } from "@/components/as-of-picker"
 import { PrintButton } from "@/components/print-button"
 import { RowsDownload } from "@/components/table-download"
-import { PageHeader, SectionCard, TonePill } from "@/components/shared"
+import { PageHeader, SectionCard, StatCard, TonePill } from "@/components/shared"
+import { LedgerStatement, type LedgerColumn, type LedgerLine } from "@/components/ledger-statement"
 import { formatShopWhen, isWatDayKey, watDayKey } from "@/lib/lagos-day"
 import { ROLE_LABELS } from "@/lib/roles"
-import { cn } from "@/lib/utils"
+import { cn, formatCurrency } from "@/lib/utils"
 import type { UserRole } from "@prisma/client"
 import { CloseBooksForm, SignOffForm } from "../close-forms"
 import { SheetAnalysis } from "./sheet-analysis"
@@ -31,12 +32,96 @@ export default async function BalanceSheetPage({ searchParams }: { searchParams:
   const before = new Map(lastClose?.lines.map((row) => [row.key, row.amount]) ?? [])
   const compare = Boolean(lastClose)
   const dayLabel = sheet.past ? periodLabel(sheet.asOf, sheet.asOf) : "Now"
-  const labels = compare ? [dayLabel, `Closed ${periodLabel(lastClose!.businessDate, lastClose!.businessDate)}`] : [dayLabel]
-  const cols = (now: number, key?: string, prior?: number) =>
-    compare ? [now, key ? (before.has(key) ? (before.get(key) as number) : null) : (prior ?? null)] : [now]
 
   const unexplained = sheet.check.difference
   const fileDay = sheet.asOf
+
+  // ---- The sheet in the standard order: current assets, current liabilities,
+  // net current assets, then what finances them. Accounting terms first, the
+  // plain words under them; breakdowns live in the notes below the sheet.
+  const ledgerColumns: LedgerColumn[] = compare
+    ? [{ label: dayLabel, split: true }, { label: `Closed ${periodLabel(lastClose!.businessDate, lastClose!.businessDate)}` }]
+    : [{ label: dayLabel, split: true }]
+  const was = (key: string): number | null => (compare && before.has(key) ? (before.get(key) as number) : null)
+  const vals = (now: number, prior: number | null) => (compare ? [now, prior] : [now])
+  const line = (key: string) => [...sheet.assets, ...sheet.liabilities].find((row) => row.key === key)
+  const bankCount = line("bank")?.children?.filter((row) => !row.label.startsWith("Paid to suppliers")).length ?? 0
+  const assetTerms: Record<string, { label: string; sub: string }> = {
+    stock: { label: "Inventory", sub: `Stock on the shelf, at cost · Note 1` },
+    stockOnRoad: { label: "Goods in transit", sub: "Stock on the road between shops" },
+    receivable: { label: "Trade receivables", sub: "Customers owe us · Note 2" },
+    supplierCredit: { label: "Supplier advances", sub: "Suppliers owe us" },
+    bank: { label: "Cash at bank", sub: `${bankCount > 1 ? `${bankCount} bank accounts` : "Money in the bank"} · Note 3` },
+    cash: { label: "Cash in hand", sub: "Cash in the tills · Note 3" },
+  }
+  const assetOrder = ["stock", "stockOnRoad", "receivable", "supplierCredit", "bank", "cash"]
+  const liabilityTerms: Record<string, { label: string; sub: string }> = {
+    payable: { label: "Trade payables", sub: "We owe suppliers · Note 4" },
+    creditNotes: { label: "Customer credit notes", sub: "Store credit customers can still spend" },
+  }
+  const equityTerms: Record<string, { label: string; sub: string }> = {
+    capital: { label: "Opening capital", sub: "What the shops held when the software started · Note 5" },
+    kept: { label: "Retained profit", sub: "Profit kept since the start · Note 5" },
+    counts: { label: "Stock surplus on counts", sub: "Net stock found on counts, added to inventory" },
+    transfers: { label: sheet.branchId ? "Stock transfers, net" : "Stock moved between shops", sub: "Received from other shops less sent" },
+    owner: { label: "Capital added less drawings", sub: "Owner's money put in less taken out" },
+    corrections: { label: "Prior-period corrections", sub: "Adjusting entries, each with a reason" },
+    unexplained: { label: "Suspense: not yet reconciled", sub: sheet.check.balanced ? "Nothing left to explain" : "Records missing or typed wrong · see below" },
+  }
+  const assetRows = assetOrder
+    .map((key) => sheet.assets.find((row) => row.key === key))
+    .filter((row): row is NonNullable<typeof row> => Boolean(row))
+    .filter((row) => Math.abs(row.amount) >= 0.5 || ["stock", "receivable", "bank", "cash"].includes(row.key) || (was(row.key) ?? 0) !== 0)
+  const liabilityRows = sheet.liabilities.filter((row) => Math.abs(row.amount) >= 0.5 || row.key === "payable" || (was(row.key) ?? 0) !== 0)
+  const netCurrent = sheet.totalAssets - sheet.totalLiabilities
+  const ledgerLines: LedgerLine[] = [
+    { kind: "section", label: "Current assets", note: "What we own" },
+    ...assetRows.map(
+      (row): LedgerLine => ({
+        kind: "item",
+        label: assetTerms[row.key]?.label ?? row.label,
+        sub: assetTerms[row.key]?.sub,
+        hint: row.hint,
+        href: row.href,
+        values: vals(row.amount, was(row.key)),
+        tone: row.amount < -0.5 ? "bad" : undefined,
+      })
+    ),
+    { kind: "subtotal", label: "Total current assets", values: vals(sheet.totalAssets, lastClose?.totals.assets ?? null) },
+    { kind: "section", label: "Less: current liabilities", note: "What we owe" },
+    ...liabilityRows.map(
+      (row): LedgerLine => ({
+        kind: "item",
+        label: liabilityTerms[row.key]?.label ?? row.label,
+        sub: liabilityTerms[row.key]?.sub,
+        hint: row.hint,
+        href: row.href,
+        values: vals(-row.amount, was(row.key) === null ? null : -(was(row.key) as number)),
+      })
+    ),
+    { kind: "subtotal", label: "Total current liabilities", values: vals(-sheet.totalLiabilities, lastClose ? -lastClose.totals.liabilities : null) },
+    {
+      kind: "total",
+      label: "Net assets",
+      sub: "Net current assets (working capital): owned less owed",
+      hint: "There are no fixed assets on the books, so net assets are the current assets less the current liabilities.",
+      values: vals(netCurrent, lastClose ? lastClose.totals.assets - lastClose.totals.liabilities : null),
+      tone: netCurrent < 0 ? "bad" : undefined,
+    },
+    { kind: "section", label: "Financed by: owner's equity", note: "The owner's share" },
+    ...sheet.equity.map(
+      (row): LedgerLine => ({
+        kind: "item",
+        label: equityTerms[row.key]?.label ?? row.label,
+        sub: equityTerms[row.key]?.sub,
+        hint: row.hint,
+        href: row.href,
+        values: vals(row.amount, was(row.key)),
+        tone: row.key === "unexplained" ? (sheet.check.balanced ? "good" : "bad") : row.amount < -0.5 ? "bad" : undefined,
+      })
+    ),
+    { kind: "total", label: "Total owner's equity", sub: "Equals net assets", values: vals(sheet.totalEquity, lastClose?.totals.worth ?? null) },
+  ]
 
   return (
     <div className="space-y-6">
@@ -67,42 +152,26 @@ export default async function BalanceSheetPage({ searchParams }: { searchParams:
         </p>
       ) : null}
 
-      <Statement
-        title="What we own, what we owe, and the owner's share"
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatCard label="Total assets" value={formatCurrency(sheet.totalAssets)} hint="What the business owns" exact />
+        <StatCard label="Total liabilities" value={formatCurrency(sheet.totalLiabilities)} hint="What the business owes" exact />
+        <StatCard lead label="Net assets" value={formatCurrency(sheet.totalEquity)} hint="Owned less owed: the owner's share" exact />
+        <StatCard
+          label="Books"
+          value={sheet.check.balanced ? "Balanced" : naira(Math.abs(unexplained))}
+          hint={sheet.check.balanced ? "Every naira is explained by a record" : "Not explained yet: see below"}
+          tone={sheet.check.balanced ? "success" : "warning"}
+        />
+      </div>
+
+      <LedgerStatement
+        title="Balance sheet"
         term="Statement of financial position"
-        description={`As at ${sheet.past ? `the close of ${periodLabel(sheet.asOf, sheet.asOf)}` : formatShopWhen(sheet.asAt)}. Assets = Liabilities + Owner's equity.${compare ? " The second column is the last time the books were closed." : ""}`}
-      >
-        <Columns labels={labels} />
-        <tbody>
-          <Heading span={labels.length + 1}>Assets: what we own</Heading>
-          {sheet.assets.map((row) => (
-            <FragmentRows key={row.key} row={row} values={cols(row.amount, row.key)} />
-          ))}
-          <Row strong label="Total assets" values={cols(sheet.totalAssets, undefined, lastClose?.totals.assets)} />
-
-          <Heading span={labels.length + 1}>Liabilities: what we owe</Heading>
-          {sheet.liabilities.map((row) => (
-            <FragmentRows key={row.key} row={row} values={cols(row.amount, row.key)} />
-          ))}
-          <Row strong label="Total liabilities" values={cols(sheet.totalLiabilities, undefined, lastClose?.totals.liabilities)} />
-
-          <Heading span={labels.length + 1}>Owner&apos;s equity: the owner&apos;s share</Heading>
-          {sheet.equity.map((row) => (
-            <FragmentRows
-              key={row.key}
-              row={row}
-              values={compare ? [row.amount, ""] : [row.amount]}
-              tone={row.key === "unexplained" ? (sheet.check.balanced ? "good" : "bad") : undefined}
-            />
-          ))}
-          <Row strong label="Total owner's equity" values={cols(sheet.totalEquity, undefined, lastClose?.totals.worth)} />
-
-          <Total
-            label="Total liabilities and owner's equity"
-            values={compare ? [sheet.totalLiabilities + sheet.totalEquity, lastClose!.totals.assets] : [sheet.totalLiabilities + sheet.totalEquity]}
-          />
-        </tbody>
-      </Statement>
+        description={`${sheet.scope}, as at ${sheet.past ? `the close of ${periodLabel(sheet.asOf, sheet.asOf)}` : formatShopWhen(sheet.asAt)}. Lines sit in the inner column, each group's total one column further out. Amounts in brackets are minus.${compare ? " The last column is the last time the books were closed." : ""}`}
+        columns={ledgerColumns}
+        lines={ledgerLines}
+        footer="Net assets equal the owner's equity: what the business owns, less what it owes, belongs to the owner. Open a line to see the records behind it; the notes below break each figure down."
+      />
 
       <div
         className={cn(
@@ -391,15 +460,4 @@ function sheetRows(sheet: BalanceSheet): Array<Array<string | number>> {
     }
   }
   return out
-}
-
-function FragmentRows({ row, values, tone }: { row: Line; values: Array<number | null | string>; tone?: "good" | "bad" }) {
-  return (
-    <>
-      <Row label={row.label} hint={row.hint} href={row.href} values={values} tone={tone ?? (row.amount < 0 ? "bad" : undefined)} />
-      {row.children?.map((child) => (
-        <Row key={child.label} indent label={child.label} values={[child.amount, ...values.slice(1).map(() => "")]} />
-      ))}
-    </>
-  )
 }

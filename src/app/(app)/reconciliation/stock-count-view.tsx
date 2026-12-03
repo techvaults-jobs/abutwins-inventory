@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { StatCard, StatGrid, TableEmpty, TableShell, TonePill, Toolbar } from "@/components/shared"
+import { LedgerStatement, type LedgerLine } from "@/components/ledger-statement"
 import { TablePager, usePagedRows } from "@/components/table-pager"
 import { downloadTable } from "@/lib/download-table"
 import type { LetterheadBrand } from "@/lib/letterhead"
@@ -96,7 +97,7 @@ export function StockCountView({
     seeing 11, that should be a gaining margin ... where the system says we are
     having 9 and we are counting 8, that is a losing margin."
   */
-  const summary = useMemo(() => {
+  const summarize = (list: StockItem[]) => {
     let systemQty = 0
     let countedQty = 0
     let systemValue = 0
@@ -105,8 +106,10 @@ export function StockCountView({
     let lostUnits = 0
     let gainedValue = 0
     let lostValue = 0
+    let gainedItems = 0
+    let lostItems = 0
 
-    for (const row of rows) {
+    for (const row of list) {
       const expected = row.quantity
       const counted = countFor(row.productId, expected)
       const cost = money(row.product.costPrice)
@@ -120,9 +123,11 @@ export function StockCountView({
       if (diff > 0) {
         gainedUnits += diff
         gainedValue += diff * cost
+        gainedItems += 1
       } else if (diff < 0) {
         lostUnits += -diff
         lostValue += -diff * cost
+        lostItems += 1
       }
     }
 
@@ -135,11 +140,46 @@ export function StockCountView({
       lostUnits,
       gainedValue,
       lostValue,
+      gainedItems,
+      lostItems,
       netValue: countedValue - systemValue,
       netUnits: countedQty - systemQty,
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, counts])
+  }
+  // What is on screen (a category or a search), for the cards while counting.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const summary = useMemo(() => summarize(rows), [rows, counts])
+  // The whole shop, which is what is sent: for the report preview.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const shopSummary = useMemo(() => summarize(shopRows), [shopRows, counts])
+  const filtered = rows.length !== shopRows.length
+  const priceWord = atCost ? "cost" : "selling price"
+  const signed = (value: number) => (value > 0.5 ? `+${formatCurrency(value)}` : value < -0.5 ? `−${formatCurrency(-value)}` : formatCurrency(0))
+  const netWord = (value: number) => (value < -0.5 ? "Net stock shortage (−)" : value > 0.5 ? "Net stock excess (+)" : "Net stock shortage (−) or excess (+)")
+  const previewLines: LedgerLine[] = [
+    { kind: "subtotal", label: "System stock value", sub: `${shopRows.length} items on the system`, values: [shopSummary.systemQty.toLocaleString("en-NG"), shopSummary.systemValue] },
+    {
+      kind: "item",
+      label: "Add: stock excess on count",
+      sub: `${shopSummary.gainedItems} item${shopSummary.gainedItems === 1 ? "" : "s"}`,
+      values: [`+${shopSummary.gainedUnits.toLocaleString("en-NG")}`, shopSummary.gainedValue],
+      tone: shopSummary.gainedValue > 0.5 ? "good" : undefined,
+    },
+    {
+      kind: "item",
+      label: "Less: stock shortage on count",
+      sub: `${shopSummary.lostItems} item${shopSummary.lostItems === 1 ? "" : "s"}`,
+      values: [`−${shopSummary.lostUnits.toLocaleString("en-NG")}`, -shopSummary.lostValue],
+      tone: shopSummary.lostValue > 0.5 ? "bad" : undefined,
+    },
+    {
+      kind: "subtotal",
+      label: netWord(shopSummary.netValue),
+      values: [`${shopSummary.netUnits > 0 ? "+" : shopSummary.netUnits < 0 ? "−" : ""}${Math.abs(shopSummary.netUnits).toLocaleString("en-NG")}`, shopSummary.netValue],
+      tone: shopSummary.netValue < -0.5 ? "bad" : shopSummary.netValue > 0.5 ? "good" : undefined,
+    },
+    { kind: "total", label: "Net stock value", sub: "Counted on the shelf", values: [shopSummary.countedQty.toLocaleString("en-NG"), shopSummary.countedValue] },
+  ]
 
   function sheetRows() {
     return [
@@ -213,31 +253,35 @@ export function StockCountView({
     <div className="space-y-5">
       <StatGrid className="print:hidden">
         <StatCard
-          label="On the system"
-          value={`${summary.systemQty} units`}
-          hint={formatCurrency(summary.systemValue)}
+          label="System stock value"
+          value={formatCurrency(summary.systemValue)}
+          hint={`${summary.systemQty.toLocaleString("en-NG")} units on the system${filtered ? " · on screen" : ""}`}
           icon={<Scale className="h-4 w-4" />}
+          exact
         />
         <StatCard
-          label="Counted on the shelf"
-          value={`${summary.countedQty} units`}
-          hint={formatCurrency(summary.countedValue)}
-          icon={<CheckCircle2 className="h-4 w-4" />}
-          tone="primary"
-        />
-        <StatCard
-          label="Extra on the shelf"
-          value={`+${summary.gainedUnits} units`}
-          hint={summary.gainedUnits > 0 ? formatCurrency(summary.gainedValue) : undefined}
+          label="Excess counted value"
+          value={signed(summary.gainedValue)}
+          hint={`+${summary.gainedUnits.toLocaleString("en-NG")} units extra on the shelf`}
           icon={<TrendingUp className="h-4 w-4" />}
           tone={summary.gainedUnits > 0 ? "success" : "neutral"}
+          exact
         />
         <StatCard
-          label="Short on the shelf"
-          value={`−${summary.lostUnits} units`}
-          hint={summary.lostUnits > 0 ? formatCurrency(summary.lostValue) : undefined}
+          label="Stock shortage value"
+          value={signed(-summary.lostValue)}
+          hint={`−${summary.lostUnits.toLocaleString("en-NG")} units short on the shelf`}
           icon={<TrendingDown className="h-4 w-4" />}
           tone={summary.lostUnits > 0 ? "danger" : "neutral"}
+          exact
+        />
+        <StatCard
+          label="Net stock value"
+          value={formatCurrency(summary.countedValue)}
+          hint={`${netWord(summary.netValue).replace(/ \(.*\)$/, "")}: ${signed(summary.netValue)}`}
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          tone="primary"
+          exact
         />
       </StatGrid>
 
@@ -410,15 +454,22 @@ export function StockCountView({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 print:hidden">
+        <LedgerStatement
+          className="print:hidden"
+          title="Count report"
+          term="Preview before sending"
+          description={`The whole of ${selectedBranch?.name ?? "this shop"}, every category, at ${priceWord}. This is the report the manager approves; once approved it can be printed and downloaded from Past stock counts.`}
+          columns={[{ label: "Units" }, { label: "Value", split: true }]}
+          lines={previewLines}
+        />
+
+        <div className="flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between print:hidden">
           <p className="text-sm">
-            <span className="text-muted-foreground">Difference after this count: </span>
-            <strong className={summary.netValue >= 0 ? "text-success" : "text-danger"}>
-              {summary.netValue > 0 ? `+${formatCurrency(summary.netValue)}` : formatCurrency(summary.netValue)}
-            </strong>
+            <span className="text-muted-foreground">{netWord(shopSummary.netValue)}: </span>
+            <strong className={shopSummary.netValue > 0.5 ? "text-success" : shopSummary.netValue < -0.5 ? "text-danger" : ""}>{signed(shopSummary.netValue)}</strong>
           </p>
 
-          <Button type="submit" size="lg" disabled={busy || shopRows.length === 0}>
+          <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={busy || shopRows.length === 0}>
             {busy ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending this stock count
