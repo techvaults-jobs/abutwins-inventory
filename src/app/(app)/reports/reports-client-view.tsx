@@ -29,6 +29,7 @@ import { shopActuals, type ReportsPack } from "@/lib/reports-pack"
 import { formatWatLong, watDayKey } from "@/lib/lagos-day"
 import { groupOwedHouses, type OwedHouse } from "@/lib/purchase-money"
 import { ShopSalesDetail, type ShopSaleLine } from "./shop-sales-detail"
+import type { ReportReturnLine } from "@/app/actions/finance"
 import { CategoryReportView } from "./category-report-view"
 import type { CategoryReport } from "@/lib/category-report"
 import type { ReportReach } from "@/lib/report-reach"
@@ -144,6 +145,7 @@ export function ReportsClientView({
   swaps = [],
   returns = [],
   shopLines = [],
+  returnLines = [],
   categories,
   opening,
   branches,
@@ -163,6 +165,8 @@ export function ReportsClientView({
   returns?: RawReturn[]
   /** Every item sold in the period, for the list behind each line of Sales by shop. */
   shopLines?: ShopSaleLine[]
+  /** Each refund and credit note behind the Returns column of Sales by shop. */
+  returnLines?: ReportReturnLine[]
   /** Sales by category and Bought by category for the period. */
   categories: CategoryReport
   opening: OpeningReport
@@ -739,8 +743,9 @@ export function ReportsClientView({
               <div>
                 <h2 className="text-sm font-semibold tracking-tight">Sales by shop</h2>
                 <p className="text-xs text-muted-foreground">
-                  Actual sales are total sales less refunds and credit notes finished in this period
-                  {showCost ? ". Their cost leaves out what came back" : ""}. Tap a shop to see every sale behind its figures.
+                  Actual sales are total sales less refunds and credit notes finished in this period, even when the item was sold
+                  earlier{showCost ? ". Their cost leaves out what came back" : ""}. Tap a shop to see every sale and every return behind its
+                  figures.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1092,6 +1097,7 @@ export function ReportsClientView({
         onClose={() => setOpenShop(null)}
         byShop={pack.byShop}
         lines={shopLines}
+        returnLines={returnLines}
         showCost={showCost}
         scope={pack.scope}
         periodLabel={pack.periodLabel}
@@ -1796,7 +1802,16 @@ function ShopFigures({ row, showCost }: { row: ReturnType<typeof shopActuals>; s
         {row.returnedItems > 0 ? <span className="block text-xs font-normal text-muted-foreground">{row.returnedItems} returned</span> : null}
       </td>
       <td className="text-right num">{formatCurrency(row.revenue)}</td>
-      <td className="text-right num text-warning">{row.returns > 0 ? `−${formatCurrency(row.returns)}` : "—"}</td>
+      <td className="text-right num text-warning">
+        {row.returns > 0 ? (
+          <>
+            <span className="underline decoration-dotted underline-offset-4">−{formatCurrency(row.returns)}</span>
+            <span className="block text-xs font-normal text-muted-foreground">tap to see which</span>
+          </>
+        ) : (
+          "—"
+        )}
+      </td>
       <td className="text-right num font-semibold">{formatCurrency(row.actualSales)}</td>
       {showCost ? (
         <>

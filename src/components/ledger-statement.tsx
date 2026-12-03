@@ -188,7 +188,11 @@ export function LedgerStatement({
               <th className="sticky left-0 z-10 bg-card px-4 py-2.5 text-left font-medium sm:px-5" />
               {columns.map((col) =>
                 col.split ? (
-                  <th key={col.label} colSpan={2} className="hidden whitespace-nowrap px-4 py-2.5 text-right font-medium sm:table-cell sm:px-5">
+                  <th
+                    key={col.label}
+                    colSpan={2}
+                    className="hidden whitespace-nowrap px-4 py-2.5 text-right font-medium sm:table-cell sm:px-5"
+                  >
                     {col.label}
                   </th>
                 ) : (
@@ -207,7 +211,15 @@ export function LedgerStatement({
           </thead>
           <tbody>
             {lines.map((line, index) => (
-              <LedgerRow key={index} line={line} columns={columns} hints={hints} span={span} spanNarrow={spanNarrow} withChange={Boolean(changeLabel)} />
+              <LedgerRow
+                key={index}
+                line={line}
+                columns={columns}
+                hints={hints}
+                span={span}
+                spanNarrow={spanNarrow}
+                withChange={Boolean(changeLabel)}
+              />
             ))}
           </tbody>
         </table>
@@ -268,7 +280,7 @@ function LedgerRow({
   }
 
   const isItem = line.kind === "item"
-  const level = isItem ? line.level ?? 1 : 0
+  const level = isItem ? (line.level ?? 1) : 0
   const strong = line.kind !== "item"
   const toneClass = line.tone === "good" ? "text-success" : line.tone === "bad" ? "text-danger" : ""
   const href = line.kind === "total" ? undefined : line.href
@@ -317,7 +329,11 @@ function LedgerRow({
                 line.kind === "total" && "border-t-2 border-foreground/70"
               )}
             >
-              {line.kind === "total" ? <span className="border-b-4 border-double border-foreground/70 pb-0.5">{<Amount value={value} />}</span> : <Amount value={value} />}
+              {line.kind === "total" ? (
+                <span className="border-b-4 border-double border-foreground/70 pb-0.5">{<Amount value={value} />}</span>
+              ) : (
+                <Amount value={value} />
+              )}
             </td>
           )
         }
@@ -338,7 +354,10 @@ function LedgerRow({
           ]
         }
         return [
-          <td key={`${col.label}-in`} className={cn("hidden sm:table-cell", line.kind === "subtotal" && "border-t border-foreground/40")} />,
+          <td
+            key={`${col.label}-in`}
+            className={cn("hidden sm:table-cell", line.kind === "subtotal" && "border-t border-foreground/40")}
+          />,
           <td
             key={`${col.label}-out`}
             className={cn(
@@ -348,7 +367,13 @@ function LedgerRow({
               line.kind === "total" && "border-t-2 border-foreground/70"
             )}
           >
-            {line.kind === "total" ? <span className="border-b-4 border-double border-foreground/70 pb-0.5"><Amount value={value} /></span> : <Amount value={value} />}
+            {line.kind === "total" ? (
+              <span className="border-b-4 border-double border-foreground/70 pb-0.5">
+                <Amount value={value} />
+              </span>
+            ) : (
+              <Amount value={value} />
+            )}
           </td>,
         ]
       })}

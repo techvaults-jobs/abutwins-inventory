@@ -11,15 +11,7 @@ import { downloadTable } from "@/lib/download-table"
  * approved: before that the figures are only a proposal, and a printed copy
  * of a count nobody has said yes to was being passed round as final.
  */
-export function ReportExtract({
-  approved,
-  filename,
-  rows,
-}: {
-  approved: boolean
-  filename: string
-  rows: Array<Array<string | number>>
-}) {
+export function ReportExtract({ approved, filename, rows }: { approved: boolean; filename: string; rows: Array<Array<string | number>> }) {
   const locked = !approved
   const why = "Opens once a manager approves this count."
   return (
@@ -29,10 +21,24 @@ export function ReportExtract({
           <Lock className="h-3.5 w-3.5" aria-hidden /> {why}
         </span>
       ) : null}
-      <Button type="button" variant="outline" size="sm" disabled={locked} title={locked ? why : undefined} onClick={() => downloadTable(rows, `${filename}.xlsx`, "xlsx")}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={locked}
+        title={locked ? why : undefined}
+        onClick={() => downloadTable(rows, `${filename}.xlsx`, "xlsx")}
+      >
         <FileSpreadsheet className="mr-1.5 h-4 w-4" aria-hidden /> Excel
       </Button>
-      <Button type="button" variant="outline" size="sm" disabled={locked} title={locked ? why : undefined} onClick={() => downloadTable(rows, `${filename}.csv`, "csv")}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={locked}
+        title={locked ? why : undefined}
+        onClick={() => downloadTable(rows, `${filename}.csv`, "csv")}
+      >
         CSV
       </Button>
       <Button type="button" size="sm" disabled={locked} title={locked ? why : undefined} onClick={() => window.print()}>

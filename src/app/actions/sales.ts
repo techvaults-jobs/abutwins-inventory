@@ -98,6 +98,68 @@ export async function getSales(options: { from?: string; to?: string; q?: string
   return { rows: rows.slice(0, limit), more: rows.length > limit, limit }
 }
 
+/**
+ * Refunds and credit notes finished over the days on Sales, the same returns
+ * Reports takes off total sales for those days. Sales shows a return on the
+ * invoice it came off, on the day that invoice was made, so a return taken
+ * today on last week's sale is in Reports' figure for today but on none of
+ * today's invoices. This lists them so the two screens can be squared.
+ */
+export async function getReturnsFinishedIn(options: { from?: string; to?: string }) {
+  const user = await requireUser()
+  const range = orderedDayRange(options.from ?? "", options.to ?? "")
+  if (!range.from && !range.to) return []
+  const branchId = await viewBranchFilter(user)
+  const rows = await prisma.stockReturn.findMany({
+    where: {
+      ...(branchId ? { branchId } : {}),
+      status: "COMPLETED",
+      outcome: { in: ["REFUND", "CREDIT_NOTE"] },
+      completedAt: {
+        ...(range.from ? { gte: watBounds(range.from).start } : {}),
+        ...(range.to ? { lt: watBounds(range.to).end } : {}),
+      },
+    },
+    select: {
+      id: true,
+      returnNumber: true,
+      outcome: true,
+      completedAt: true,
+      returnValue: true,
+      refundAmount: true,
+      notes: true,
+      customer: { select: { name: true } },
+      branch: { select: { code: true } },
+      saleId: true,
+      saleItem: { select: { product: { select: { name: true } } } },
+      imei: { select: { imei1: true, product: { select: { name: true } } } },
+    },
+    orderBy: { completedAt: "asc" },
+    take: 500,
+  })
+  const saleIds = [...new Set(rows.map((row) => row.saleId).filter((id): id is string => Boolean(id)))]
+  const sales = new Map(
+    (saleIds.length
+      ? await prisma.sale.findMany({ where: { id: { in: saleIds } }, select: { id: true, invoiceNumber: true, saleDate: true } })
+      : []
+    ).map((sale) => [sale.id, sale])
+  )
+  return rows.map((row) => ({
+    id: row.id,
+    returnNumber: row.returnNumber,
+    outcome: row.outcome === "CREDIT_NOTE" ? ("CREDIT_NOTE" as const) : ("REFUND" as const),
+    completedAt: (row.completedAt ?? new Date()).toISOString(),
+    value: money(row.returnValue) || money(row.refundAmount),
+    item: row.saleItem?.product.name ?? row.imei?.product.name ?? row.notes?.match(/Item: ([^·]+)/)?.[1]?.trim() ?? "Item",
+    imei: row.imei?.imei1 ?? "",
+    customer: row.customer?.name ?? "Walk-in",
+    shop: row.branch.code,
+    saleId: row.saleId,
+    invoice: (row.saleId && sales.get(row.saleId)?.invoiceNumber) || null,
+    saleDate: (row.saleId && sales.get(row.saleId)?.saleDate.toISOString()) || null,
+  }))
+}
+
 export async function getSale(id: string) {
   const user = await requireUser()
   // An invoice id is easy to guess or share. Without this check any member of

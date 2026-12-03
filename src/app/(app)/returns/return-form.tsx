@@ -455,6 +455,7 @@ function OutcomeFields({
     ? [
         { value: "REPLACEMENT", label: "Replacement from our stock" },
         { value: "REFUND", label: "Refund (cash or bank)" },
+        { value: "CREDIT_NOTE", label: "Credit note (kept on the customer's account)" },
       ]
     : isInvoicePath
     ? [
@@ -652,7 +653,7 @@ function OutcomeFields({
         <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
           {outcome === "REFUND"
             ? "The refund uses the return item value above. Anything the customer still owed on the invoice is cleared first; choose Cash or a bank account for the amount paid back."
-            : "Credit note will use the return item value above."}{" "}
+            : "The credit note uses the return item value above. Anything the customer still owed on the invoice is cleared first; the rest stays on their account to spend on their next purchase, and shows on their customer page."}{" "}
           The original invoice stays on the books.
         </p>
       )}

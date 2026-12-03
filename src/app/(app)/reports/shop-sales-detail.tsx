@@ -8,6 +8,7 @@ import { TablePager, usePagedRows } from "@/components/table-pager"
 import { Input } from "@/components/ui/input"
 import { shopActuals, type ReportsPack } from "@/lib/reports-pack"
 import { formatCurrency, formatDate } from "@/lib/utils"
+import type { ReportReturnLine } from "@/app/actions/finance"
 
 /** One item sold, on an invoice in the report's period. */
 export type ShopSaleLine = {
@@ -48,6 +49,7 @@ export function ShopSalesDetail({
   onClose,
   byShop,
   lines,
+  returnLines = [],
   showCost,
   scope,
   periodLabel,
@@ -58,6 +60,8 @@ export function ShopSalesDetail({
   onClose: () => void
   byShop: ShopRow[]
   lines: ShopSaleLine[]
+  /** Each refund and credit note finished in the period, every shop. */
+  returnLines?: ReportReturnLine[]
   showCost: boolean
   scope: string
   periodLabel: string
@@ -65,7 +69,7 @@ export function ShopSalesDetail({
 }) {
   const [query, setQuery] = useState("")
   const all = shopId === "ALL"
-  const shop = all ? null : byShop.find((row) => row.id === shopId) ?? null
+  const shop = all ? null : (byShop.find((row) => row.id === shopId) ?? null)
 
   // The same figures as the shop's line on Sales by shop: actual sales after
   // returns, and the cost of those actual sales.
@@ -76,6 +80,13 @@ export function ShopSalesDetail({
     [lines, shopId, all]
   )
   const itemsSold = shopLines.reduce((sum, line) => sum + line.quantity, 0)
+  // The returns behind this shop's Returns figure, oldest first.
+  const shopReturns = useMemo(
+    () => (shopId === null ? [] : all ? returnLines : returnLines.filter((row) => row.branchId === shopId)),
+    [returnLines, shopId, all]
+  )
+  const earlierReturns = shopReturns.filter((row) => row.earlierSale)
+  const earlierValue = earlierReturns.reduce((sum, row) => sum + row.value, 0)
   const visible = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return shopLines
@@ -122,6 +133,51 @@ export function ShopSalesDetail({
           ]
         : []),
       ["Payments received", summary.collected],
+      ...(shopReturns.length
+        ? [
+            [],
+            ["Returns behind the figure (refunds and credit notes finished in the period)"],
+            [
+              "Finished",
+              "Return",
+              "Customer",
+              "Shop",
+              "Item",
+              "IMEI / serial",
+              "Qty",
+              "Came off invoice",
+              "Sold on",
+              "Refund or credit note",
+              "Value",
+            ],
+            ...shopReturns.map((row) => [
+              formatDate(row.completedAt),
+              row.returnNumber,
+              row.customer,
+              byShop.find((shopRow) => shopRow.id === row.branchId)?.code ?? "",
+              row.item,
+              row.unit,
+              row.items,
+              row.invoice ?? "Not linked to a sale",
+              row.saleDate ? formatDate(row.saleDate) : "",
+              row.outcome === "CREDIT_NOTE" ? "Credit note" : "Refund",
+              row.value,
+            ]),
+            [
+              "Total returns",
+              "",
+              "",
+              "",
+              "",
+              "",
+              shopReturns.reduce((sum, row) => sum + row.items, 0),
+              "",
+              "",
+              "",
+              shopReturns.reduce((sum, row) => sum + row.value, 0),
+            ],
+          ]
+        : []),
       [],
       header,
       ...shopLines.map((line) => [
@@ -149,10 +205,7 @@ export function ShopSalesDetail({
         "",
         shopLines.reduce((sum, line) => sum + line.sold, 0),
         ...(showCost
-          ? [
-              shopLines.reduce((sum, line) => sum + line.cost, 0),
-              shopLines.reduce((sum, line) => sum + line.sold - line.cost, 0),
-            ]
+          ? [shopLines.reduce((sum, line) => sum + line.cost, 0), shopLines.reduce((sum, line) => sum + line.sold - line.cost, 0)]
           : []),
       ],
     ]
@@ -181,20 +234,32 @@ export function ShopSalesDetail({
     >
       <div className="space-y-4 p-4">
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Figure label="Total sales" value={formatCurrency(summary.revenue)} hint={`${summary.invoices} invoice${summary.invoices === 1 ? "" : "s"} · ${itemsSold} item${itemsSold === 1 ? "" : "s"}`} />
+          <Figure
+            label="Total sales"
+            value={formatCurrency(summary.revenue)}
+            hint={`${summary.invoices} invoice${summary.invoices === 1 ? "" : "s"} · ${itemsSold} item${itemsSold === 1 ? "" : "s"}`}
+          />
           <Figure
             label="Returns"
             value={summary.returns > 0 ? `−${formatCurrency(summary.returns)}` : formatCurrency(0)}
             hint={`${summary.returnedItems} item${summary.returnedItems === 1 ? "" : "s"} back on refunds and credit notes`}
           />
           <Figure label="Actual sales" value={formatCurrency(summary.actualSales)} hint="Total sales less returns" />
-          <Figure label="Payments received" value={formatCurrency(summary.collected)} hint="Money in this period, older debts paid included" />
+          <Figure
+            label="Payments received"
+            value={formatCurrency(summary.collected)}
+            hint="Money in this period, older debts paid included"
+          />
           {showCost ? (
             <>
               <Figure
                 label="Cost of actual sales"
                 value={formatCurrency(summary.actualCost)}
-                hint={summary.returnCost > 0 ? `${formatCurrency(summary.cost)} less ${formatCurrency(summary.returnCost)} returned` : "What the items cost us"}
+                hint={
+                  summary.returnCost > 0
+                    ? `${formatCurrency(summary.cost)} less ${formatCurrency(summary.returnCost)} returned`
+                    : "What the items cost us"
+                }
                 className="col-span-2"
               />
               <Figure
@@ -207,6 +272,73 @@ export function ShopSalesDetail({
             </>
           ) : null}
         </dl>
+
+        {shopReturns.length ? (
+          <section className="overflow-hidden rounded-lg border border-warning/30" aria-labelledby="shop-returns-heading">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-warning/20 bg-warning-soft/60 px-3 py-2">
+              <h3 id="shop-returns-heading" className="text-sm font-semibold">
+                The returns behind −{formatCurrency(summary.returns)}
+              </h3>
+              <span className="text-xs text-muted-foreground">
+                {shopReturns.length} return{shopReturns.length === 1 ? "" : "s"} finished in this period
+              </span>
+            </div>
+            {earlierReturns.length ? (
+              <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">{formatCurrency(earlierValue)}</span> of this came back on{" "}
+                {earlierReturns.length === 1 ? "a sale" : `${earlierReturns.length} sales`} made before this period. A return counts on the
+                day it is finished, so it lowers this period&apos;s actual sales, while Sales shows it on its own invoice, on the day that
+                invoice was made.
+              </p>
+            ) : null}
+            <ul className="divide-y divide-border">
+              {shopReturns.map((row) => (
+                <li key={row.id} className="grid gap-1 px-3 py-2.5 text-sm sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      {row.item}
+                      {row.items > 1 ? <span className="text-muted-foreground"> × {row.items}</span> : null}
+                      {row.unit ? <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{row.unit}</span> : null}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-mono">{row.returnNumber}</span> · {row.customer} · finished {formatDate(row.completedAt)}
+                      {all ? (
+                        <>
+                          {" "}
+                          · <ShopTag>{byShop.find((shopRow) => shopRow.id === row.branchId)?.code ?? ""}</ShopTag>
+                        </>
+                      ) : null}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {row.invoice && row.saleId ? (
+                        <>
+                          Came off{" "}
+                          <Link href={`/sales/${row.saleId}`} className="font-medium text-primary hover:underline">
+                            {row.invoice}
+                          </Link>
+                          , sold {row.saleDate ? formatDate(row.saleDate) : ""}
+                          {row.earlierSale ? (
+                            <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                              Earlier sale
+                            </span>
+                          ) : null}
+                        </>
+                      ) : (
+                        "Not linked to a sale"
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-3 sm:block sm:text-right">
+                    <span className="text-xs text-muted-foreground sm:block">
+                      {row.outcome === "CREDIT_NOTE" ? "Credit note" : "Refund"}
+                    </span>
+                    <span className="font-semibold tabular-nums text-warning">−{formatCurrency(row.value)}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <Input
           value={query}
@@ -255,9 +387,7 @@ export function ShopSalesDetail({
                     <td>
                       <p className="font-medium">{line.item}</p>
                       {line.unit ? <p className="font-mono text-xs text-muted-foreground">{line.unit}</p> : null}
-                      {line.returned ? (
-                        <p className="text-[11px] font-medium text-warning">Returned later for a refund or credit</p>
-                      ) : null}
+                      {line.returned ? <p className="text-[11px] font-medium text-warning">Returned later for a refund or credit</p> : null}
                     </td>
                     <td className="text-right num">{line.quantity}</td>
                     <td className="text-right num font-semibold">{formatCurrency(line.sold)}</td>

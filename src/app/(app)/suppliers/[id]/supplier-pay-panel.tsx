@@ -52,7 +52,7 @@ export function SupplierPayPanel({
   const paying = cashTyped + bankTyped
   const owed = shop?.owed ?? 0
   const over = paying > owed + 0.5
-  const pickedBank = shopBanks.some((row) => row.id === bankAccountId) ? bankAccountId : shopBanks[0]?.id ?? ""
+  const pickedBank = shopBanks.some((row) => row.id === bankAccountId) ? bankAccountId : (shopBanks[0]?.id ?? "")
 
   // The same spread the server makes: oldest bill first, each filled before the next.
   const bills = shop?.bills ?? []
@@ -74,8 +74,8 @@ export function SupplierPayPanel({
         <CheckCircle2 className="h-6 w-6 text-success" aria-hidden />
         <h3 className="font-semibold">Nothing to pay</h3>
         <p className="text-sm text-muted-foreground">
-          Every bill from {supplierName} is paid{shops.length > 1 ? " at every shop you can see" : ""}. A new bill shows here to pay as soon as it is
-          loaded.
+          Every bill from {supplierName} is paid{shops.length > 1 ? " at every shop you can see" : ""}. A new bill shows here to pay as soon
+          as it is loaded.
         </p>
       </div>
     )
@@ -86,8 +86,8 @@ export function SupplierPayPanel({
       <div className="surface-card p-5">
         <h3 className="font-semibold">Pay supplier</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          We owe {supplierName} {formatCurrency(owingShops.reduce((sum, row) => sum + row.owed, 0))}. Payments to suppliers are recorded by accounts, the
-          CEO or the main admin.
+          We owe {supplierName} {formatCurrency(owingShops.reduce((sum, row) => sum + row.owed, 0))}. Payments to suppliers are recorded by
+          accounts, the CEO or the main admin.
         </p>
       </div>
     )
@@ -126,11 +126,20 @@ export function SupplierPayPanel({
         ) : null}
 
         <div className="flex flex-wrap gap-2">
-          <QuickFill label={`Pay all ${formatCurrency(owed)}`} onClick={() => (shopBanks.length ? (setBank(String(Math.round(owed))), setCash("")) : (setCash(String(Math.round(owed))), setBank("")))} />
+          <QuickFill
+            label={`Pay all ${formatCurrency(owed)}`}
+            onClick={() =>
+              shopBanks.length ? (setBank(String(Math.round(owed))), setCash("")) : (setCash(String(Math.round(owed))), setBank(""))
+            }
+          />
           {shop && shop.bills.length > 1 ? (
             <QuickFill
               label={`Oldest bill ${formatCurrency(shop.bills[0].owed)}`}
-              onClick={() => (shopBanks.length ? (setBank(String(Math.round(shop.bills[0].owed))), setCash("")) : (setCash(String(Math.round(shop.bills[0].owed))), setBank("")))}
+              onClick={() =>
+                shopBanks.length
+                  ? (setBank(String(Math.round(shop.bills[0].owed))), setCash(""))
+                  : (setCash(String(Math.round(shop.bills[0].owed))), setBank(""))
+              }
             />
           ) : null}
         </div>
@@ -139,13 +148,36 @@ export function SupplierPayPanel({
           <FormField label="Cash paid now (₦)" hint="Leaves this shop's till.">
             <div className="relative">
               <Wallet className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input name="cashAmount" type="number" inputMode="numeric" min={0} step="1" placeholder="0" value={cash} onChange={(event) => setCash(event.target.value)} className="pl-9" />
+              <Input
+                name="cashAmount"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step="1"
+                placeholder="0"
+                value={cash}
+                onChange={(event) => setCash(event.target.value)}
+                className="pl-9"
+              />
             </div>
           </FormField>
           <FormField label="Bank transfer now (₦)" hint="Leaves the bank picked below.">
             <div className="relative">
-              <Landmark className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input name="bankAmount" type="number" inputMode="numeric" min={0} step="1" placeholder="0" value={bank} onChange={(event) => setBank(event.target.value)} className="pl-9" />
+              <Landmark
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
+              />
+              <Input
+                name="bankAmount"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step="1"
+                placeholder="0"
+                value={bank}
+                onChange={(event) => setBank(event.target.value)}
+                className="pl-9"
+              />
             </div>
           </FormField>
         </div>
@@ -163,7 +195,14 @@ export function SupplierPayPanel({
                 </Select>
               </FormField>
               <FormField label="Transfer reference" hint="Optional. Helps match it to the bank statement.">
-                <Input name="paymentReference" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="Narration or session ID" autoComplete="off" className="font-mono" />
+                <Input
+                  name="paymentReference"
+                  value={reference}
+                  onChange={(event) => setReference(event.target.value)}
+                  placeholder="Narration or session ID"
+                  autoComplete="off"
+                  className="font-mono"
+                />
               </FormField>
             </div>
           ) : (
@@ -198,18 +237,31 @@ export function SupplierPayPanel({
             </ul>
             <div className="mt-2 flex flex-wrap justify-between gap-2 border-t border-border pt-2 text-xs">
               <span className="text-muted-foreground">
-                {cashTyped > 0 ? <><Banknote className="mr-1 inline h-3.5 w-3.5" aria-hidden />{formatCurrency(cashTyped)} cash</> : null}
+                {cashTyped > 0 ? (
+                  <>
+                    <Banknote className="mr-1 inline h-3.5 w-3.5" aria-hidden />
+                    {formatCurrency(cashTyped)} cash
+                  </>
+                ) : null}
                 {cashTyped > 0 && bankTyped > 0 ? " + " : null}
-                {bankTyped > 0 ? <><Landmark className="mr-1 inline h-3.5 w-3.5" aria-hidden />{formatCurrency(bankTyped)} bank</> : null}
+                {bankTyped > 0 ? (
+                  <>
+                    <Landmark className="mr-1 inline h-3.5 w-3.5" aria-hidden />
+                    {formatCurrency(bankTyped)} bank
+                  </>
+                ) : null}
               </span>
               <span className={cn("font-semibold tabular-nums", over ? "text-danger" : "")}>
-                {over ? `More than we owe: at most ${formatCurrency(owed)}` : `Still owed after: ${formatCurrency(Math.max(0, owed - paying))}`}
+                {over
+                  ? `More than we owe: at most ${formatCurrency(owed)}`
+                  : `Still owed after: ${formatCurrency(Math.max(0, owed - paying))}`}
               </span>
             </div>
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
-            Type cash, bank, or both. The money is put on this shop&apos;s unpaid bills, oldest first, and shows on Money in and out like a payment on a bill.
+            Type cash, bank, or both. The money is put on this shop&apos;s unpaid bills, oldest first, and shows on Money in and out like a
+            payment on a bill.
           </p>
         )}
       </ActionForm>

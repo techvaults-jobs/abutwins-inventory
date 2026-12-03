@@ -1,7 +1,7 @@
 import { ReceiptBatchButton } from "@/components/receipt-batch-button"
 import { productSpecLine } from "@/lib/product-specs"
 import Link from "next/link"
-import { getAwaitingPickup, getSales } from "@/app/actions/sales"
+import { getAwaitingPickup, getReturnsFinishedIn, getSales } from "@/app/actions/sales"
 import { PageHeader, SectionCard, ShopTag } from "@/components/shared"
 import { formatShopWhen } from "@/lib/lagos-day"
 import { Button } from "@/components/ui/button"
@@ -24,9 +24,12 @@ export default async function SalesPage({
   const from = params.from && isWatDayKey(params.from) ? params.from : ""
   const to = params.to && isWatDayKey(params.to) ? params.to : ""
   const q = (params.q ?? "").trim().slice(0, 80)
-  const [{ rows: raw, more, limit }, waiting] = await Promise.all([
+  const [{ rows: raw, more, limit }, waiting, finishedReturns] = await Promise.all([
     getSales({ from, to, q, limit: Number(params.limit) || undefined }),
     getAwaitingPickup(),
+    // Only for a picked stretch of days, and not while searching: the figure
+    // Reports takes off total sales for those days.
+    !q ? getReturnsFinishedIn({ from, to }) : Promise.resolve([]),
   ])
   const saleIds = raw.map((sale) => sale.id)
   // Refunds and credit notes already finished against each sale, so the
@@ -57,7 +60,11 @@ export default async function SalesPage({
   const payoutWords = new Map(
     payouts.map((row) => [
       row.reference ?? "",
-      row.bankAccount ? `Paid out · ${row.bankAccount.bankName} · ${row.bankAccount.accountNumber}` : row.account === "CASH" ? "Paid out in cash" : "Paid out by bank",
+      row.bankAccount
+        ? `Paid out · ${row.bankAccount.bankName} · ${row.bankAccount.accountNumber}`
+        : row.account === "CASH"
+          ? "Paid out in cash"
+          : "Paid out by bank",
     ])
   )
   // Plain numbers and strings only. Database money values are not plain
@@ -128,15 +135,25 @@ export default async function SalesPage({
           <ul className="divide-y divide-border">
             {waiting.map((row) => (
               <li key={row.id}>
-                <Link href={`/sales/${row.id}`} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm hover:bg-muted">
+                <Link
+                  href={`/sales/${row.id}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm hover:bg-muted"
+                >
                   <span className="min-w-0">
                     <span className="font-medium">{row.buyer}</span>
-                    <span className="text-muted-foreground"> · {row.phone} · {row.items}</span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · {row.phone} · {row.items}
+                    </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                     <ShopTag>{row.shop}</ShopTag>
                     {row.invoiceNumber} · sold {formatShopWhen(new Date(row.saleDate))}
-                    {row.owed > 0 ? <span className="font-semibold text-warning">{formatCurrency(row.owed)} owed</span> : <span className="font-semibold text-success">Paid</span>}
+                    {row.owed > 0 ? (
+                      <span className="font-semibold text-warning">{formatCurrency(row.owed)} owed</span>
+                    ) : (
+                      <span className="font-semibold text-success">Paid</span>
+                    )}
                   </span>
                 </Link>
               </li>
@@ -145,7 +162,72 @@ export default async function SalesPage({
         </SectionCard>
       ) : null}
       <SalesList sales={sales} from={from} to={to} q={q} more={more} limit={limit} />
+      {finishedReturns.length ? <ReturnsInDays rows={finishedReturns} listed={new Set(raw.map((sale) => sale.id))} /> : null}
       <ReceiptBatchButton />
     </div>
+  )
+}
+
+/**
+ * The refunds and credit notes finished over the picked days: the Returns
+ * figure Reports shows for them. One on a sale from an earlier day is not in
+ * the Returned column above (that column sits on the invoice's own day), so
+ * each is named here with the invoice it came off.
+ */
+function ReturnsInDays({ rows, listed }: { rows: Awaited<ReturnType<typeof getReturnsFinishedIn>>; listed: Set<string> }) {
+  const total = rows.reduce((sum, row) => sum + row.value, 0)
+  const onListed = rows.filter((row) => row.saleId && listed.has(row.saleId))
+  const onListedValue = onListed.reduce((sum, row) => sum + row.value, 0)
+  const elsewhere = total - onListedValue
+  return (
+    <SectionCard
+      title={`Returns finished on these days · −${formatCurrency(total)}`}
+      description={
+        elsewhere > 0.5
+          ? `The same figure as Returns on Reports for these days. ${formatCurrency(elsewhere)} of it came back on sales made on other days, so it is not in the Returned column above: that column shows a return on the invoice it came off.`
+          : "The same figure as Returns on Reports for these days. Each one is in the Returned column above, on its invoice."
+      }
+      flush
+    >
+      <ul className="divide-y divide-border">
+        {rows.map((row) => {
+          const here = row.saleId ? listed.has(row.saleId) : false
+          return (
+            <li key={row.id} className="grid gap-1 px-5 py-2.5 text-sm sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {row.item}
+                  {row.imei ? <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{row.imei}</span> : null}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  <span className="font-mono">{row.returnNumber}</span> · {row.customer} · <ShopTag>{row.shop}</ShopTag> · finished{" "}
+                  {formatShopWhen(new Date(row.completedAt))}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {row.saleId && row.invoice ? (
+                    <>
+                      Came off{" "}
+                      <Link href={`/sales/${row.saleId}`} className="font-medium text-primary hover:underline">
+                        {row.invoice}
+                      </Link>
+                      {row.saleDate ? `, sold ${formatShopWhen(new Date(row.saleDate))}` : ""}
+                      <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                        {here ? "On this list" : "Earlier sale"}
+                      </span>
+                    </>
+                  ) : (
+                    "Not linked to a sale"
+                  )}
+                </p>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 sm:block sm:text-right">
+                <span className="text-xs text-muted-foreground sm:block">{row.outcome === "CREDIT_NOTE" ? "Credit note" : "Refund"}</span>
+                <span className="font-semibold tabular-nums text-warning">−{formatCurrency(row.value)}</span>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </SectionCard>
   )
 }

@@ -380,6 +380,7 @@ export default async function ReportsPage({
           imei: row.imei ? { imei1: row.imei.imei1, product: { name: row.imei.product.name } } : null,
         }))}
         shopLines={shopLines}
+        returnLines={data.returnLines}
         categories={categories}
         opening={plainMoney(opening)}
         branches={branches.map(({ id, name, code }) => ({ id, name, code }))}

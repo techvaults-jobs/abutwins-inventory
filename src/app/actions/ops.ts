@@ -1602,15 +1602,17 @@ export async function createReturn(formData: FormData) {
   if (!(Object.values(ReturnOutcome) as string[]).includes(outcome)) return { error: "Pick what happens next." }
 
   // A cashier's return is a return inward: it comes back into the shop, as a
-  // replacement from our stock or a refund. Anything beyond the shop (back to
-  // the supplier, repair, a credit note) is for the Vault Manager, the shop
-  // Manager, the CEO or the main admin, who take it from there.
+  // replacement from our stock, a refund or a credit note on the customer's
+  // account (the owners asked for the credit note at the till). Anything
+  // beyond the shop (back to the supplier, repair) is for the Vault Manager,
+  // the shop Manager, the CEO or the main admin, who take it from there.
   if (!canSendToSupplier(user.role)) {
+    if (restock) return { error: "Putting a return back on the shelf with nothing back to the customer is for a manager." }
     if (!INWARD_RETURN_REASONS.includes(reason)) {
       return { error: "Pick Faulty, Dissatisfaction / change of mind, or Replacement." }
     }
-    if (outcome !== "REPLACEMENT" && outcome !== "REFUND") {
-      return { error: "A return from the shop floor is a replacement from our stock or a refund. A manager decides anything else." }
+    if (outcome !== "REPLACEMENT" && outcome !== "REFUND" && outcome !== "CREDIT_NOTE") {
+      return { error: "A return from the shop floor is a replacement from our stock, a refund or a credit note. A manager decides anything else." }
     }
     // From the shop floor every return goes straight back on the shelf, ready
     // to sell, as the owners asked. A manager can mark a broken one Damaged on

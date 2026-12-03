@@ -2171,6 +2171,27 @@ export async function saveLetterhead(formData: FormData) {
   return { success: true }
 }
 
+/** One refund or credit note finished in a report's period, as Sales by shop counts it. */
+export type ReportReturnLine = {
+  id: string
+  returnNumber: string
+  branchId: string
+  outcome: "REFUND" | "CREDIT_NOTE"
+  /** ISO time the return was finished: the day it counts on. */
+  completedAt: string
+  value: number
+  items: number
+  item: string
+  unit: string
+  customer: string
+  saleId: string | null
+  invoice: string | null
+  /** ISO time of the sale it came off. */
+  saleDate: string | null
+  /** The sale was made before the period, so it is not on the period's sales list. */
+  earlierSale: boolean
+}
+
 export async function getReportData(
   requestedBranchId?: string,
   range: ReportRange = "month",
@@ -2190,6 +2211,7 @@ export async function getReportData(
       loggedReturns: 0,
       salesReturns: 0,
       returnsByShop: [] as Array<{ branchId: string; value: number; items: number; cost: number }>,
+      returnLines: [] as ReportReturnLine[],
       receipts: { total: 0, onPeriodSales: 0, debtsCollected: 0, cash: 0, transfer: 0, pos: 0, bank: 0 },
       waiting: { swaps: 0, swapBalance: 0, returns: 0, returnValue: 0, periodDue: 0 },
       inventory: [],
@@ -2402,15 +2424,22 @@ export async function getReportData(
       completedAt: { gte: period.start, lt: period.end },
     },
     select: {
+      id: true,
+      returnNumber: true,
+      outcome: true,
+      completedAt: true,
+      notes: true,
       branchId: true,
       returnValue: true,
       refundAmount: true,
       quantity: true,
       saleId: true,
       imeiId: true,
-      saleItem: { select: { quantity: true, costPrice: true, product: { select: { costPrice: true } } } },
-      imei: { select: { product: { select: { costPrice: true } } } },
+      customer: { select: { name: true } },
+      saleItem: { select: { quantity: true, costPrice: true, product: { select: { name: true, costPrice: true } } } },
+      imei: { select: { imei1: true, serialNumber: true, product: { select: { name: true, costPrice: true } } } },
     },
+    orderBy: { completedAt: "asc" },
   })
   const salesReturns = finishedReturns.reduce(
     (sum, row) => sum + (money(row.returnValue) || money(row.refundAmount)),
@@ -2444,6 +2473,36 @@ export async function getReportData(
     entry.cost += unitCost * items
     returnsByShop.set(row.branchId, entry)
   }
+  // Each return behind the Returns figure, so it can be traced: the sale it
+  // came off, the day that sale was made and the value. A return is counted
+  // the day it is finished, so one taken today on last week's sale lowers
+  // today's actual sales but shows on last week's invoice in Sales.
+  const returnSaleIds = [...new Set(finishedReturns.map((row) => row.saleId).filter((id): id is string => Boolean(id)))]
+  const returnSales = new Map(
+    (returnSaleIds.length
+      ? await prisma.sale.findMany({ where: { id: { in: returnSaleIds } }, select: { id: true, invoiceNumber: true, saleDate: true } })
+      : []
+    ).map((sale) => [sale.id, sale])
+  )
+  const returnLines: ReportReturnLine[] = finishedReturns.map((row) => {
+    const sale = row.saleId ? returnSales.get(row.saleId) : undefined
+    return {
+    id: row.id,
+    returnNumber: row.returnNumber,
+    branchId: row.branchId,
+    outcome: row.outcome === "CREDIT_NOTE" ? "CREDIT_NOTE" : "REFUND",
+    completedAt: (row.completedAt ?? period.start).toISOString(),
+    value: money(row.returnValue) || money(row.refundAmount),
+    items: row.saleItem ? row.quantity || row.saleItem.quantity : 1,
+    item: row.saleItem?.product.name ?? row.imei?.product.name ?? row.notes?.match(/Item: ([^·]+)/)?.[1]?.trim() ?? "Item",
+    unit: row.imei ? row.imei.imei1 || row.imei.serialNumber || "" : "",
+    customer: row.customer?.name ?? "Walk-in",
+    saleId: row.saleId,
+    invoice: sale?.invoiceNumber ?? null,
+    saleDate: sale?.saleDate.toISOString() ?? null,
+    earlierSale: sale ? sale.saleDate < period.start : false,
+    }
+  })
 
   // Already on the Swap Deal and Returns screens but not finished, so their
   // money is in no total yet. Shown beside the totals so Reports and those
@@ -2487,6 +2546,7 @@ export async function getReportData(
     sales,
     loggedReturns,
     returnsByShop: [...returnsByShop.entries()].map(([branchId, row]) => ({ branchId, ...row })),
+    returnLines,
     receipts,
     salesReturns,
     waiting,

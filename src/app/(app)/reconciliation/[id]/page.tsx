@@ -13,7 +13,8 @@ import { ReportDecision, ReportExtract } from "./report-actions"
 export const dynamic = "force-dynamic"
 
 const units = (value: number) => value.toLocaleString("en-NG")
-const signed = (value: number) => (value > 0.5 ? `+${formatCurrency(value)}` : value < -0.5 ? `−${formatCurrency(-value)}` : formatCurrency(0))
+const signed = (value: number) =>
+  value > 0.5 ? `+${formatCurrency(value)}` : value < -0.5 ? `−${formatCurrency(-value)}` : formatCurrency(0)
 
 export default async function StockCountReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -23,7 +24,8 @@ export default async function StockCountReportPage({ params }: { params: Promise
   const s = report.summary
   const approved = report.status === "APPROVED"
   const priceWord = report.atCost ? "cost" : "selling price"
-  const netLabel = s.netValue < -0.5 ? "Net stock shortage (−)" : s.netValue > 0.5 ? "Net stock excess (+)" : "Net stock shortage (−) or excess (+)"
+  const netLabel =
+    s.netValue < -0.5 ? "Net stock shortage (−)" : s.netValue > 0.5 ? "Net stock excess (+)" : "Net stock shortage (−) or excess (+)"
   const netUnits = s.excessUnits - s.shortageUnits
 
   const lines: LedgerLine[] = [
@@ -83,10 +85,33 @@ export default async function StockCountReportPage({ params }: { params: Promise
       <StatusBanner report={report} />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 print:hidden">
-        <StatCard label="System stock value" value={formatCurrency(s.systemValue)} hint={`${units(s.systemUnits)} units on the system`} exact />
-        <StatCard label="Excess counted value" value={signed(s.excessValue)} hint={`+${units(s.excessUnits)} units on ${report.excess.length} items`} tone="success" exact />
-        <StatCard label="Stock shortage value" value={signed(-s.shortageValue)} hint={`−${units(s.shortageUnits)} units on ${report.shortage.length} items`} tone="danger" exact />
-        <StatCard lead label="Net stock value" value={formatCurrency(s.countedValue)} hint={`${netLabel.replace(/ \(.*\)$/, "")}: ${signed(s.netValue)}`} exact />
+        <StatCard
+          label="System stock value"
+          value={formatCurrency(s.systemValue)}
+          hint={`${units(s.systemUnits)} units on the system`}
+          exact
+        />
+        <StatCard
+          label="Excess counted value"
+          value={signed(s.excessValue)}
+          hint={`+${units(s.excessUnits)} units on ${report.excess.length} items`}
+          tone="success"
+          exact
+        />
+        <StatCard
+          label="Stock shortage value"
+          value={signed(-s.shortageValue)}
+          hint={`−${units(s.shortageUnits)} units on ${report.shortage.length} items`}
+          tone="danger"
+          exact
+        />
+        <StatCard
+          lead
+          label="Net stock value"
+          value={formatCurrency(s.countedValue)}
+          hint={`${netLabel.replace(/ \(.*\)$/, "")}: ${signed(s.netValue)}`}
+          exact
+        />
       </div>
 
       {/* The paper copy: letterhead and who did what, on screen and on print. */}
@@ -103,7 +128,10 @@ export default async function StockCountReportPage({ params }: { params: Promise
           <Meta label="Counted by" value={report.countedBy} />
           <Meta label="Counted on" value={formatShopWhen(report.countedAt)} />
           <Meta label={report.status === "REJECTED" ? "Rejected by" : "Approved by"} value={report.approvedBy ?? "Waiting"} />
-          <Meta label={report.status === "REJECTED" ? "Rejected on" : "Approved on"} value={report.approvedAt ? formatShopWhen(report.approvedAt) : "—"} />
+          <Meta
+            label={report.status === "REJECTED" ? "Rejected on" : "Approved on"}
+            value={report.approvedAt ? formatShopWhen(report.approvedAt) : "—"}
+          />
         </dl>
         {report.notes ? (
           <p className="mx-5 mb-4 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
@@ -177,7 +205,8 @@ function StatusBanner({ report }: { report: ReconciliationReport }) {
         <p className="text-success">
           <span className="font-medium">Approved</span>
           {report.approvedBy ? ` by ${report.approvedBy}` : ""}
-          {report.approvedAt ? `, ${formatShopWhen(report.approvedAt)}` : ""}. The shelf was set by these differences. This report can be downloaded and printed.
+          {report.approvedAt ? `, ${formatShopWhen(report.approvedAt)}` : ""}. The shelf was set by these differences. This report can be
+          downloaded and printed.
         </p>
       </div>
     )
@@ -198,8 +227,8 @@ function StatusBanner({ report }: { report: ReconciliationReport }) {
       <div className="flex gap-3">
         <Clock className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
         <p className="text-warning">
-          <span className="font-medium">Waiting for approval.</span> The shelf has not changed yet. The report opens for download and printing once a manager
-          approves it.
+          <span className="font-medium">Waiting for approval.</span> The shelf has not changed yet. The report opens for download and
+          printing once a manager approves it.
         </p>
       </div>
       {report.pendingApprovalId ? (
@@ -248,19 +277,37 @@ function CountLines({
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-4">
         <div>
           <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
-            {tone === "bad" ? <AlertTriangle className="h-4 w-4 text-danger" aria-hidden /> : <BadgeCheck className="h-4 w-4 text-success" aria-hidden />}
+            {tone === "bad" ? (
+              <AlertTriangle className="h-4 w-4 text-danger" aria-hidden />
+            ) : (
+              <BadgeCheck className="h-4 w-4 text-success" aria-hidden />
+            )}
             {title}
           </h2>
           <p className="text-xs text-muted-foreground">{description}</p>
         </div>
-        <p className={cn("text-lg font-semibold tabular-nums", tone === "good" ? "text-success" : "text-danger")}>{formatLedgerAmount(total)}</p>
+        <p className={cn("text-lg font-semibold tabular-nums", tone === "good" ? "text-success" : "text-danger")}>
+          {formatLedgerAmount(total)}
+        </p>
       </div>
-      {rows.length ? <LinesTable rows={rows} priceWord={priceWord} withTotal /> : <p className="px-5 py-4 text-sm text-muted-foreground">{empty}</p>}
+      {rows.length ? (
+        <LinesTable rows={rows} priceWord={priceWord} withTotal />
+      ) : (
+        <p className="px-5 py-4 text-sm text-muted-foreground">{empty}</p>
+      )}
     </section>
   )
 }
 
-function LinesTable({ rows, priceWord, withTotal = false }: { rows: ReconciliationReport["lines"]; priceWord: string; withTotal?: boolean }) {
+function LinesTable({
+  rows,
+  priceWord,
+  withTotal = false,
+}: {
+  rows: ReconciliationReport["lines"]
+  priceWord: string
+  withTotal?: boolean
+}) {
   const totalValue = rows.reduce((sum, row) => sum + row.varianceValue, 0)
   const totalUnits = rows.reduce((sum, row) => sum + row.variance, 0)
   return (
@@ -291,11 +338,21 @@ function LinesTable({ rows, priceWord, withTotal = false }: { rows: Reconciliati
               <td className="px-3 py-2.5 text-muted-foreground">{row.category}</td>
               <td className="px-3 py-2.5 text-right tabular-nums">{units(row.expected)}</td>
               <td className="px-3 py-2.5 text-right tabular-nums">{units(row.counted)}</td>
-              <td className={cn("px-3 py-2.5 text-right font-semibold tabular-nums", row.variance > 0 ? "text-success" : row.variance < 0 ? "text-danger" : "text-muted-foreground")}>
+              <td
+                className={cn(
+                  "px-3 py-2.5 text-right font-semibold tabular-nums",
+                  row.variance > 0 ? "text-success" : row.variance < 0 ? "text-danger" : "text-muted-foreground"
+                )}
+              >
                 {row.variance > 0 ? `+${row.variance}` : row.variance}
               </td>
               <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(row.unit)}</td>
-              <td className={cn("px-5 py-2.5 text-right tabular-nums", row.varianceValue > 0.5 ? "text-success" : row.varianceValue < -0.5 ? "text-danger" : "text-muted-foreground")}>
+              <td
+                className={cn(
+                  "px-5 py-2.5 text-right tabular-nums",
+                  row.varianceValue > 0.5 ? "text-success" : row.varianceValue < -0.5 ? "text-danger" : "text-muted-foreground"
+                )}
+              >
                 {row.variance === 0 ? "—" : formatLedgerAmount(row.varianceValue)}
               </td>
             </tr>
@@ -332,7 +389,17 @@ function sheetRows(report: ReconciliationReport, company: string): Array<Array<s
     Math.round(row.varianceValue * 100) / 100,
     row.reason ?? "",
   ]
-  const head = ["Item", "Item code", "Category", "System count", "Hand count", "Difference", `Unit ${word} (₦)`, "Difference value (₦)", "Note"]
+  const head = [
+    "Item",
+    "Item code",
+    "Category",
+    "System count",
+    "Hand count",
+    "Difference",
+    `Unit ${word} (₦)`,
+    "Difference value (₦)",
+    "Note",
+  ]
   return [
     [company.toUpperCase()],
     [`STOCK COUNT REPORT ${report.ref} · ${report.shop.toUpperCase()}`],
