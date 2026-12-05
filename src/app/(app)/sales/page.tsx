@@ -169,10 +169,10 @@ export default async function SalesPage({
 }
 
 /**
- * The refunds and credit notes finished over the picked days: the Returns
- * figure Reports shows for them. One on a sale from an earlier day is not in
- * the Returned column above (that column sits on the invoice's own day), so
- * each is named here with the invoice it came off.
+ * The refunds and credit notes taken back over the picked days. Reports, like
+ * the Returned column above, counts each on the day its invoice was made, so
+ * one taken back on a sale from an earlier day lowers that day, not these.
+ * Each is named here with the invoice it came off, so nothing goes unseen.
  */
 function ReturnsInDays({ rows, listed }: { rows: Awaited<ReturnType<typeof getReturnsFinishedIn>>; listed: Set<string> }) {
   const total = rows.reduce((sum, row) => sum + row.value, 0)
@@ -181,11 +181,11 @@ function ReturnsInDays({ rows, listed }: { rows: Awaited<ReturnType<typeof getRe
   const elsewhere = total - onListedValue
   return (
     <SectionCard
-      title={`Returns finished on these days · −${formatCurrency(total)}`}
+      title={`Returns taken back on these days · −${formatCurrency(total)}`}
       description={
         elsewhere > 0.5
-          ? `The same figure as Returns on Reports for these days. ${formatCurrency(elsewhere)} of it came back on sales made on other days, so it is not in the Returned column above: that column shows a return on the invoice it came off.`
-          : "The same figure as Returns on Reports for these days. Each one is in the Returned column above, on its invoice."
+          ? `${formatCurrency(elsewhere)} of it came back on sales made on other days. Reports and the Returned column above count a return on the day its invoice was made, so that part lowers those earlier days' sales, not these days'.`
+          : "Each one is in the Returned column above, on its invoice, and in Reports for the day that invoice was made."
       }
       flush
     >

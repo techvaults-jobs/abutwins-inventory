@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { X } from "lucide-react"
 import { TableDownload } from "@/components/table-download"
 import { Button } from "@/components/ui/button"
@@ -48,8 +49,10 @@ export function DrilldownModal({
 
   if (!open) return null
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+  // Drawn on the page body, above the sidebar (z-50): inside the page it sat
+  // under the sidebar, which hid the panel's left edge on a laptop screen.
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
       <div
         role="dialog"
@@ -94,6 +97,7 @@ export function DrilldownModal({
           </div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

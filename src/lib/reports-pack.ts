@@ -24,12 +24,20 @@ export type ReportsPack = {
   }
   /** Work on the Swap Deal and Returns screens not finished yet, and credit from this period's sales. */
   waiting: { swaps: number; swapBalance: number; returns: number; returnValue: number; periodDue: number }
-  /** Money in this period split: on this period's sales, and debts collected on earlier ones. */
-  receipts: { onPeriodSales: number; debtsCollected: number }
+  /**
+   * Money in this period split: on this period's sales, and late payments on
+   * earlier invoices (debts collected). `paidAfter` is money paid after the
+   * period ended on its own invoices: in a later period's money in, not this one.
+   */
+  receipts: { onPeriodSales: number; debtsCollected: number; paidAfter?: { amount: number; count: number } }
   totals: {
     /** Gross: every invoice in the period, as written. */
     revenue: number
-    /** Value taken back on refunds and credit notes finished in the period. */
+    /**
+     * Value taken back on refunds and credit notes on this period's invoices,
+     * whenever they were taken back, plus those on no invoice taken back in
+     * the period. A return on an older invoice lowers that invoice's period.
+     */
     salesReturns: number
     collected: number
     expenses: number
@@ -37,6 +45,12 @@ export type ReportsPack = {
     invoices: number
     /** Everything customers owe now, whatever the period. */
     owing: number
+    /** Of it: on invoices from before the period, and owed on no invoice. */
+    owingBefore?: number
+    /** Of it: still unpaid on invoices made in the period. */
+    owingCurrent?: number
+    /** Of it: on invoices made after the period ended. */
+    owingLater?: number
     /** Trade-in value of swaps finished in the period. */
     swaps: number
     /** Money customers paid on top on those swaps. */
@@ -61,13 +75,14 @@ export type ReportsPack = {
     /** Cost of everything on those invoices (0 for a role that may not see cost). */
     cost: number
     collected: number
-    /** Refunds and credit notes finished in the period: what was taken back. */
+    /** Refunds and credit notes on the period's invoices: what was taken back. */
     returns: number
     returnedItems: number
     /** What the returned items cost us when sold. */
     returnCost: number
   }>
-  debtors: Array<{ id: string; name: string; shop: string; amount: number }>
+  /** `before` + `current` + `later` = `amount`. See owingBefore, owingCurrent, owingLater. */
+  debtors: Array<{ id: string; name: string; shop: string; amount: number; before?: number; current?: number; later?: number }>
   creditors: Array<{ id: string; invoice: string; supplier: string; shop: string; owed: number }>
   supplierCredits: Array<{ id: string; invoice: string; supplier: string; shop: string; owed: number }>
   lowStock: Array<{ id: string; product: string; shop: string; quantity: number; min: number }>
@@ -101,6 +116,28 @@ export function reportsKpis(data: ReportsPack) {
     .map((row) => ({ label: row.label, value: row.value, money: row.money }))
 }
 
+/**
+ * The summary lines the client asked for on paper: payments received split
+ * into money for the period's invoices and late payments on earlier ones, and
+ * what customers owe split into before the period, from it and after it.
+ * Lines whose split is not in the pack (an older saved pack) are left out.
+ */
+export function reportSplits(data: ReportsPack) {
+  const received = [
+    { label: "Payments for this period's invoices", value: data.receipts.onPeriodSales },
+    { label: "Late payments on earlier invoices", value: data.receipts.debtsCollected },
+  ]
+  const owing =
+    data.totals.owingCurrent === undefined
+      ? []
+      : [
+          { label: "Owed from before this period", value: data.totals.owingBefore ?? 0 },
+          { label: "Owed from this period", value: data.totals.owingCurrent ?? 0 },
+          ...((data.totals.owingLater ?? 0) > 0 ? [{ label: "Owed from after this period", value: data.totals.owingLater ?? 0 }] : []),
+        ]
+  return { received, owing }
+}
+
 /** The sections on this report's paper. See ReportsPack.shows. */
 export function reportShows(data: ReportsPack) {
   return data.shows ?? { stock: true, expenses: true, customers: true, suppliers: true, purchases: true, swaps: true }
@@ -109,8 +146,8 @@ export function reportShows(data: ReportsPack) {
 /**
  * Sales by shop, from the invoices to what really happened: the client asked
  * that what customers returned comes off, and that the cost is the cost of
- * those actual sales. Total sales less refunds and credit notes finished in
- * the period is the actual sales; the cost of what was sold less the cost of
+ * those actual sales. Total sales less refunds and credit notes on those
+ * invoices is the actual sales; the cost of what was sold less the cost of
  * what came back is the cost of the actual sales. One shop's line, or several
  * added up (the All shops line).
  */

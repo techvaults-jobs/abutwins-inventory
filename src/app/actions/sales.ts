@@ -47,7 +47,11 @@ export async function getSales(options: { from?: string; to?: string; q?: string
   const user = await requireUser()
   const branchId = await viewBranchFilter(user)
   const range = orderedDayRange(options.from ?? "", options.to ?? "")
-  const words = (options.q ?? "").trim().split(/\s+/).filter((word) => word.length >= 2).slice(0, 4)
+  const words = (options.q ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length >= 2)
+    .slice(0, 4)
   const limit = Math.min(SALES_MAX, Math.max(SALES_PAGE, Math.floor(options.limit ?? SALES_PAGE)))
   const where: Prisma.SaleWhereInput = {
     ...(branchId ? { branchId } : {}),
@@ -77,7 +81,12 @@ export async function getSales(options: { from?: string; to?: string; q?: string
   }
   const rows = await prisma.sale.findMany({
     where,
-    include: { customer: true, branch: true, user: { select: { id: true, name: true, email: true, role: true, branchId: true } }, items: { include: { product: true, imei: true } }, payments: {
+    include: {
+      customer: true,
+      branch: true,
+      user: { select: { id: true, name: true, email: true, role: true, branchId: true } },
+      items: { include: { product: true, imei: true } },
+      payments: {
         select: {
           id: true,
           amount: true,
@@ -90,7 +99,8 @@ export async function getSales(options: { from?: string; to?: string; q?: string
           receivedByUser: { select: { name: true, email: true } },
         },
         orderBy: { paidAt: "asc" },
-      } },
+      },
+    },
     orderBy: { saleDate: "desc" },
     // One past the page tells the list whether older sales are waiting.
     take: limit + 1,
@@ -99,11 +109,11 @@ export async function getSales(options: { from?: string; to?: string; q?: string
 }
 
 /**
- * Refunds and credit notes finished over the days on Sales, the same returns
- * Reports takes off total sales for those days. Sales shows a return on the
- * invoice it came off, on the day that invoice was made, so a return taken
- * today on last week's sale is in Reports' figure for today but on none of
- * today's invoices. This lists them so the two screens can be squared.
+ * Refunds and credit notes taken back over the days on Sales. Sales and
+ * Reports both count a return on the invoice it came off, on the day that
+ * invoice was made, so one taken today on last week's sale lowers last
+ * week. This lists what was taken back on the picked days, so a return made
+ * today on an older sale is still seen today.
  */
 export async function getReturnsFinishedIn(options: { from?: string; to?: string }) {
   const user = await requireUser()
@@ -165,22 +175,25 @@ export async function getSale(id: string) {
   // An invoice id is easy to guess or share. Without this check any member of
   // staff could open another shop's sale, and its customer, straight from the
   // address bar.
-  return scopeRecord(user, await prisma.sale.findUnique({
-    where: { id },
-    include: {
-      customer: true,
-      branch: true,
-      user: { select: { id: true, name: true, email: true, role: true, branchId: true } },
-      items: { include: { product: true, imei: true } },
-      payments: {
-        include: {
-          bankAccount: { select: { bankName: true, accountNumber: true, accountName: true } },
-          receivedByUser: { select: { name: true, email: true } },
+  return scopeRecord(
+    user,
+    await prisma.sale.findUnique({
+      where: { id },
+      include: {
+        customer: true,
+        branch: true,
+        user: { select: { id: true, name: true, email: true, role: true, branchId: true } },
+        items: { include: { product: true, imei: true } },
+        payments: {
+          include: {
+            bankAccount: { select: { bankName: true, accountNumber: true, accountName: true } },
+            receivedByUser: { select: { name: true, email: true } },
+          },
+          orderBy: { paidAt: "asc" },
         },
-        orderBy: { paidAt: "asc" },
       },
-    },
-  }))
+    })
+  )
 }
 
 const POS_IMEI_SNAPSHOT = 400
@@ -286,11 +299,9 @@ export async function getPosLookups() {
     allowBelowMinimum: settings.allowBelowMinimum,
     // The shop-wide switch grants the same freedom as the permission, the way it
     // already works for neighbour fills. It was being read here and then dropped.
-    canOverrideFloor:
-      settings.allowBelowMinimum || (await can(user.role, "action.override_floor")),
+    canOverrideFloor: settings.allowBelowMinimum || (await can(user.role, "action.override_floor")),
     canSeeCost: showCost,
     lowStockThreshold: settings.lowStockThreshold,
-
   }
 }
 
@@ -301,25 +312,28 @@ function tillPrices(basis: Required<Omit<PriceBasis, "resellerQuote">>, showCost
   return showCost ? basis : blindTillPrices(basis)
 }
 
-function mapTillImei(item: {
-  id: string
-  imei1: string
-  serialNumber: string | null
-  productId: string
-  branchId: string
-  cosmeticGrade: string | null
-  product: {
-    name: string
-    sellingPrice: unknown
-    minimumPrice: unknown
-    costPrice: unknown
-    storage: string | null
-    condition: string
-    color: string | null
-    category?: { name: string; resellerMarkup?: unknown } | null
-    brand?: { name: string } | null
-  }
-}, showCost: boolean) {
+function mapTillImei(
+  item: {
+    id: string
+    imei1: string
+    serialNumber: string | null
+    productId: string
+    branchId: string
+    cosmeticGrade: string | null
+    product: {
+      name: string
+      sellingPrice: unknown
+      minimumPrice: unknown
+      costPrice: unknown
+      storage: string | null
+      condition: string
+      color: string | null
+      category?: { name: string; resellerMarkup?: unknown } | null
+      brand?: { name: string } | null
+    }
+  },
+  showCost: boolean
+) {
   return {
     id: item.id,
     imei1: item.imei1,
@@ -412,23 +426,27 @@ async function whyNotOnTill(sameNumber: Prisma.ImeiRecordWhereInput[], shop: str
 export async function searchTillStock(query: string, branchId?: string) {
   const user = await requireUser()
   const cleaned = query.trim()
-  if (cleaned.length < 2) return { imeis: [] as ReturnType<typeof mapTillImei>[], accessories: [] as Array<{
-    id: string
-    name: string
-    sku: string
-    sellingPrice: number
-    minimumPrice: number
-    costPrice: number
-    resellerMarkup: number
-    serialized: boolean
-    brand: { name: string }
-    category: { name: string }
-    stock: Array<{ branchId: string; quantity: number }>
-    storage?: string | null
-    condition?: string | null
-    color?: string | null
-    packs?: Array<{ name: string; units: number }>
-  }> }
+  if (cleaned.length < 2)
+    return {
+      imeis: [] as ReturnType<typeof mapTillImei>[],
+      accessories: [] as Array<{
+        id: string
+        name: string
+        sku: string
+        sellingPrice: number
+        minimumPrice: number
+        costPrice: number
+        resellerMarkup: number
+        serialized: boolean
+        brand: { name: string }
+        category: { name: string }
+        stock: Array<{ branchId: string; quantity: number }>
+        storage?: string | null
+        condition?: string | null
+        color?: string | null
+        packs?: Array<{ name: string; units: number }>
+      }>,
+    }
   const shopGate = await resolveWritableShopId(user, branchId)
   if ("error" in shopGate) return { error: shopGate.error }
   const shop = shopGate.shopId
@@ -640,7 +658,10 @@ export async function checkoutSale(input: {
   // The till may be sending this again because the reply to the first send never
   // reached it. Hand back the first invoice before any stock check: the phone is
   // Sold by now, and accessories would otherwise be sold a second time.
-  const clientRef = String(input.offlineId || "").trim().slice(0, 80) || null
+  const clientRef =
+    String(input.offlineId || "")
+      .trim()
+      .slice(0, 80) || null
   // A sale parked before tills sent their own id. If the first send did land and
   // only the reply was lost, its phones are Sold on one invoice by this person, in
   // this shop, with exactly these lines. That invoice is this sale: hand it back,
@@ -734,7 +755,9 @@ export async function checkoutSale(input: {
   if (!settings.allowBelowMinimum && !hasFloorPermission && input.priceApproval) {
     const claim = readPriceApproval(input.priceApproval, user.id, input)
     if (!claim) {
-      return { error: "The CEO's approval no longer fits this sale. A price changed, or it is more than a day old. Ask for approval again." }
+      return {
+        error: "The CEO's approval no longer fits this sale. A price changed, or it is more than a day old. Ask for approval again.",
+      }
     }
     const approver = await prisma.user.findUnique({
       where: { id: claim.approverId },
@@ -749,10 +772,7 @@ export async function checkoutSale(input: {
   const isReseller = Boolean(input.wholesale)
   // Worked out here, once, and reused for the floor check, the cost snapshot and
   // the discount recorded against each line.
-  const priceLines = new Map<
-    number,
-    { floor: number; cost: number; list: number; reason: string }
-  >()
+  const priceLines = new Map<number, { floor: number; cost: number; list: number; reason: string }>()
 
   // One read for every tracked unit in the cart, and one for every branch stock
   // row, instead of a query per line. A 20 line cart used to fire 20 round trips.
@@ -905,9 +925,7 @@ export async function checkoutSale(input: {
   // checked against the same floors as a typed line price, so an order discount
   // cannot quietly do what a line price is not allowed to do.
   const rawDiscount = Number(input.orderDiscount ?? 0)
-  const orderDiscount = Number.isFinite(rawDiscount) && rawDiscount > 0
-    ? Math.min(money(rawDiscount), grossTotal)
-    : 0
+  const orderDiscount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? Math.min(money(rawDiscount), grossTotal) : 0
   const discountReason = String(input.discountReason || "").trim()
   if (orderDiscount > 0) {
     const floorTotal = input.items.reduce((sum, item, index) => {
@@ -955,17 +973,16 @@ export async function checkoutSale(input: {
   // Cash or Bank on the till always takes the full sale total. Credit sales keep
   // the typed deposit (one channel, or cash and bank together). That stops a lagged
   // Amount paid from under-recording a raised price.
-  const rawPaid = isSplit && validSplits.length > 0
-    ? validSplits.reduce((sum, t) => sum + t.amount, 0)
-    : isCreditTill && validSplits.length === 1
-      ? validSplits[0].amount
-      : isCreditTill
-        ? input.paidAmount
-        : input.paymentMethod === "CASH" ||
-            input.paymentMethod === "TRANSFER" ||
-            input.paymentMethod === "POS"
-          ? toPay
-          : input.paidAmount
+  const rawPaid =
+    isSplit && validSplits.length > 0
+      ? validSplits.reduce((sum, t) => sum + t.amount, 0)
+      : isCreditTill && validSplits.length === 1
+        ? validSplits[0].amount
+        : isCreditTill
+          ? input.paidAmount
+          : input.paymentMethod === "CASH" || input.paymentMethod === "TRANSFER" || input.paymentMethod === "POS"
+            ? toPay
+            : input.paidAmount
 
   const paid = money(Math.min(Math.max(0, Number.isFinite(Number(rawPaid)) ? Number(rawPaid) : 0), toPay))
   const due = money(toPay - paid)
@@ -993,12 +1010,12 @@ export async function checkoutSale(input: {
     toPay <= 0.005
       ? "CREDIT_NOTE"
       : paid < toPay
-      ? "CREDIT"
-      : isSplit
-        ? "SPLIT_PAYMENT"
-        : isCreditTill
-          ? "CREDIT"
-          : shopPayChannel(input.paymentMethod)
+        ? "CREDIT"
+        : isSplit
+          ? "SPLIT_PAYMENT"
+          : isCreditTill
+            ? "CREDIT"
+            : shopPayChannel(input.paymentMethod)
 
   // Money that actually came in today: Cash or Bank. Credit deposits use depositMethod
   // when there is only one channel; cash + bank uses the split lines.
@@ -1011,20 +1028,13 @@ export async function checkoutSale(input: {
           : shopPayChannel(validSplits[0].method)
         : input.paymentMethod === "POS"
           ? "POS"
-          : shopPayChannel(
-              isCreditTill
-                ? input.depositMethod || "TRANSFER"
-                : input.paymentMethod
-            )
+          : shopPayChannel(isCreditTill ? input.depositMethod || "TRANSFER" : input.paymentMethod)
 
   let bankAccountId: string | null = null
   // Bank money (full Bank sale, credit bank deposit, or the bank half of a split) must name the account.
   const bankOnSplits = validSplits.some((t) => shopPayChannel(t.method) === "TRANSFER")
   const moneyIsBank = receivedChannel !== "CASH"
-  const needsNamedBank =
-    paid > 0 &&
-    input.paymentMethod !== "POS" &&
-    (bankOnSplits || (!isSplit && moneyIsBank))
+  const needsNamedBank = paid > 0 && input.paymentMethod !== "POS" && (bankOnSplits || (!isSplit && moneyIsBank))
   if (needsNamedBank) {
     const wanted = String(input.bankAccountId || "").trim()
     if (!wanted) {
@@ -1117,23 +1127,24 @@ export async function checkoutSale(input: {
           payments:
             paid > 0
               ? {
-                  create: isSplit && landedSplits.length > 0
-                    ? landedSplits.map((t) => ({
-                        amount: t.amount.toFixed(2),
-                        method: t.method,
-                        bankAccountId: shopPayChannel(t.method) === "TRANSFER" ? bankAccountId : null,
-                        reference: shopPayChannel(t.method) === "TRANSFER" ? (input.paymentReference?.trim() || null) : null,
-                        receivedByUserId: user.id,
-                      }))
-                    : [
-                        {
-                          amount: paid.toFixed(2),
-                          method: receivedChannel,
-                          bankAccountId: receivedChannel === "CASH" ? null : bankAccountId,
-                          reference: receivedChannel === "CASH" ? null : (input.paymentReference?.trim() || null),
+                  create:
+                    isSplit && landedSplits.length > 0
+                      ? landedSplits.map((t) => ({
+                          amount: t.amount.toFixed(2),
+                          method: t.method,
+                          bankAccountId: shopPayChannel(t.method) === "TRANSFER" ? bankAccountId : null,
+                          reference: shopPayChannel(t.method) === "TRANSFER" ? input.paymentReference?.trim() || null : null,
                           receivedByUserId: user.id,
-                        },
-                      ],
+                        }))
+                      : [
+                          {
+                            amount: paid.toFixed(2),
+                            method: receivedChannel,
+                            bankAccountId: receivedChannel === "CASH" ? null : bankAccountId,
+                            reference: receivedChannel === "CASH" ? null : input.paymentReference?.trim() || null,
+                            receivedByUserId: user.id,
+                          },
+                        ],
                 }
               : undefined,
         },
@@ -1203,12 +1214,7 @@ export async function checkoutSale(input: {
             `${customer.name}'s credit note was used on another sale while this one was being typed. Refresh and try again.`
           )
         }
-        if (
-          due > 0 &&
-          money(customer.creditLimit) > 0 &&
-          nextBalance > money(customer.creditLimit) &&
-          !canOverrideCredit
-        ) {
+        if (due > 0 && money(customer.creditLimit) > 0 && nextBalance > money(customer.creditLimit) && !canOverrideCredit) {
           throw new ConflictError(
             `${customer.name} went over their credit limit while this sale was being typed. They now owe ₦${nextBalance.toLocaleString("en-NG")}. Collect first, or ask the main admin.`
           )
@@ -1291,14 +1297,10 @@ export async function checkoutSale(input: {
             ...(creditUse > 0 ? { creditNoteUsed: creditUse } : {}),
             method,
             ...(input.collectLater ? { collectLater: true } : {}),
-            ...(orderDiscount > 0
-              ? { orderDiscount, discountReason: discountReason || null }
-              : {}),
+            ...(orderDiscount > 0 ? { orderDiscount, discountReason: discountReason || null } : {}),
             ...(isSplit ? { splitTenders: landedSplits, typedTenders: validSplits } : {}),
             ...(approvedBy ? { priceApprovedBy: approvedBy.name, priceApprovedById: approvedBy.id } : {}),
-            ...(input.queuedAt
-              ? { postedFromOffline: true, queuedAt: input.queuedAt, offlineId: input.offlineId ?? null }
-              : {}),
+            ...(input.queuedAt ? { postedFromOffline: true, queuedAt: input.queuedAt, offlineId: input.offlineId ?? null } : {}),
           }),
           branchId: saleShopId,
         },
@@ -1320,10 +1322,7 @@ export async function checkoutSale(input: {
     // Two sends of one sale at the same moment: the first won the unique id,
     // and this one rolled back whole. Answer with the first invoice.
     const fault = error as { code?: unknown; meta?: { target?: unknown } } | null
-    const sent =
-      fault?.code === "P2002" && String(fault.meta?.target ?? "").includes("clientRef")
-        ? await findSentSale()
-        : null
+    const sent = fault?.code === "P2002" && String(fault.meta?.target ?? "").includes("clientRef") ? await findSentSale() : null
     if (!sent) throw error
     return { data: sent, repeat: true as const }
   })
@@ -1406,10 +1405,7 @@ async function fanOutSaleAlerts(input: {
         prisma.user.findMany({
           where: {
             isActive: true,
-            OR: [
-              { role: { in: ["ACCOUNTANT", "CEO", "SUPER_ADMIN"] } },
-              { role: "BRANCH_MANAGER", branchId: input.branchId },
-            ],
+            OR: [{ role: { in: ["ACCOUNTANT", "CEO", "SUPER_ADMIN"] } }, { role: "BRANCH_MANAGER", branchId: input.branchId }],
           },
           select: { id: true },
         }),
@@ -1468,8 +1464,7 @@ export async function collectPayment(formData: FormData) {
   }
 
   const payRef = generateDocNumber("PAY")
-  const settleMethod =
-    tenders.length > 1 ? ("SPLIT_PAYMENT" as const) : tenders[0].method
+  const settleMethod = tenders.length > 1 ? ("SPLIT_PAYMENT" as const) : tenders[0].method
 
   // Asked here, not inside the posting: it can read permissions, and a
   // transaction waiting on a second connection can deadlock the pool.
@@ -1550,7 +1545,10 @@ export async function collectPayment(formData: FormData) {
       // What a return already took off each invoice. Without this a payment was
       // spread onto an invoice whose goods had come back, and that invoice
       // read as paid while a still-open one stayed owing.
-      const returnedOn = await returnedValueBySale(tx, openSales.map((sale) => sale.id))
+      const returnedOn = await returnedValueBySale(
+        tx,
+        openSales.map((sale) => sale.id)
+      )
       for (const sale of openSales) {
         let due = dueAfterReturns(sale, returnedOn.get(sale.id) ?? 0)
         if (due <= 0) continue
@@ -1576,8 +1574,7 @@ export async function collectPayment(formData: FormData) {
         if (appliedHere > 0) {
           const credited = await creditInvoice(tx, sale.id, appliedHere)
           if (money(credited.paidAmount) >= money(credited.totalAmount)) {
-            const finalMethod =
-              settleMethod === "SPLIT_PAYMENT" || applied.length > 1 ? "SPLIT_PAYMENT" : applied[0].method
+            const finalMethod = settleMethod === "SPLIT_PAYMENT" || applied.length > 1 ? "SPLIT_PAYMENT" : applied[0].method
             await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: finalMethod } })
           }
         }
@@ -1688,7 +1685,16 @@ export async function collectInvoicePayment(formData: FormData) {
 
   const sale = await prisma.sale.findUnique({
     where: { id: saleId },
-    select: { id: true, status: true, branchId: true, customerId: true, invoiceNumber: true, totalAmount: true, paidAmount: true, discountReason: true },
+    select: {
+      id: true,
+      status: true,
+      branchId: true,
+      customerId: true,
+      invoiceNumber: true,
+      totalAmount: true,
+      paidAmount: true,
+      discountReason: true,
+    },
   })
   if (!sale) return { error: "We could not find that sale." }
   if (!(await canReachBranch(user, sale.branchId))) return { error: OTHER_SHOP }
@@ -1785,7 +1791,8 @@ export async function collectInvoicePayment(formData: FormData) {
         if (due <= 0.005) {
           const settled = await tx.sale.findUnique({ where: { id: sale.id }, select: { payments: { select: { method: true } } } })
           const channels = new Set((settled?.payments ?? []).map((row) => (row.method === "CASH" ? "CASH" : "TRANSFER")))
-          const method: PaymentMethod = channels.size > 1 ? "SPLIT_PAYMENT" : channels.has("CASH") ? "CASH" : channels.size ? "TRANSFER" : "CREDIT"
+          const method: PaymentMethod =
+            channels.size > 1 ? "SPLIT_PAYMENT" : channels.has("CASH") ? "CASH" : channels.size ? "TRANSFER" : "CREDIT"
           if (method !== "CREDIT") await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method } })
         }
         await tx.auditLog.create({
@@ -1795,7 +1802,13 @@ export async function collectInvoicePayment(formData: FormData) {
             entityType: "Sale",
             entityId: sale.invoiceNumber,
             oldValue: JSON.stringify({ total: money(fresh.totalAmount), owed: owedBefore }),
-            newValue: JSON.stringify({ discount, reason: discountReason, total: money(fresh.totalAmount) - discount, owed: due, collected: 0 }),
+            newValue: JSON.stringify({
+              discount,
+              reason: discountReason,
+              total: money(fresh.totalAmount) - discount,
+              owed: due,
+              collected: 0,
+            }),
             branchId: sale.branchId,
             risk: "HIGH",
           },
@@ -1943,7 +1956,10 @@ export async function attachSaleCustomer(formData: FormData) {
     }
     if (sale.status === "CANCELLED") return { error: "This sale was cancelled. Its buyer stays as it was." }
     if (money(sale.creditNoteUsed) > 0) {
-      return { error: "Part of this sale was paid from the buyer's credit note, so the buyer cannot be changed. Cancel the sale and sell it again." }
+      return {
+        error:
+          "Part of this sale was paid from the buyer's credit note, so the buyer cannot be changed. Cancel the sale and sell it again.",
+      }
     }
     const returned = await prisma.stockReturn.count({ where: { saleId: sale.id } })
     if (returned > 0) {
@@ -2179,7 +2195,10 @@ export async function correctSaleLinePrice(formData: FormData) {
   }
   const returns = await prisma.stockReturn.count({ where: { saleId: sale.id, status: { not: "REJECTED" } } })
   if (returns) {
-    return { error: "Something on this sale has been returned, and the return was valued from these prices. Correct the return first, or ask for help." }
+    return {
+      error:
+        "Something on this sale has been returned, and the return was valued from these prices. Correct the return first, or ask for help.",
+    }
   }
 
   const delta = money(nextPrice * nextQty - oldPrice * line.quantity)
@@ -2224,7 +2243,15 @@ export async function correctSaleLinePrice(formData: FormData) {
   // Still owing is a credit sale. Settled now, it takes the name of how it was paid.
   const channels = new Set(sale.payments.map((pay) => (pay.method === "CASH" ? "CASH" : "TRANSFER")))
   const settledAs: PaymentMethod =
-    channels.size > 1 ? "SPLIT_PAYMENT" : channels.has("CASH") ? "CASH" : channels.size ? "TRANSFER" : creditUsed > 0 ? "CREDIT_NOTE" : sale.paymentMethod
+    channels.size > 1
+      ? "SPLIT_PAYMENT"
+      : channels.has("CASH")
+        ? "CASH"
+        : channels.size
+          ? "TRANSFER"
+          : creditUsed > 0
+            ? "CREDIT_NOTE"
+            : sale.paymentMethod
   const nextMethod: PaymentMethod = newDue > 0.005 ? "CREDIT" : sale.paymentMethod === "CREDIT" ? settledAs : sale.paymentMethod
 
   try {
@@ -2297,7 +2324,13 @@ export async function correctSaleLinePrice(formData: FormData) {
           action: "UPDATE",
           entityType: "Sale",
           entityId: sale.invoiceNumber,
-          oldValue: JSON.stringify({ item: line.product.name, quantity: line.quantity, unitPrice: oldPrice, total: money(sale.totalAmount), paid: settled }),
+          oldValue: JSON.stringify({
+            item: line.product.name,
+            quantity: line.quantity,
+            unitPrice: oldPrice,
+            total: money(sale.totalAmount),
+            paid: settled,
+          }),
           newValue: JSON.stringify({
             item: line.product.name,
             quantity: nextQty,
@@ -2341,7 +2374,9 @@ export async function changeSalePhone(formData: FormData) {
   const user = await requireUser()
   if (!isShopOwner(user.role)) return { error: "Only the CEO or the main admin can change the phone on a finished sale." }
   const saleItemId = String(formData.get("saleItemId") || "")
-  const code = String(formData.get("imei") || "").replace(/[\s-]/g, "").trim()
+  const code = String(formData.get("imei") || "")
+    .replace(/[\s-]/g, "")
+    .trim()
   const reason = String(formData.get("reason") || "").trim()
   if (!saleItemId) return { error: "Pick the line with the wrong phone." }
   if (!code) return { error: "Scan or type the IMEI of the phone that was really sold." }
@@ -2450,10 +2485,20 @@ export async function handOverSale(formData: FormData) {
   const user = await requireUser()
   if (!(await canSell(user.role))) return { error: "You are not allowed to hand goods over. Ask the main admin." }
   const saleId = String(formData.get("saleId") || "")
-  const collectedBy = String(formData.get("collectedBy") || "").trim().slice(0, 120)
+  const collectedBy = String(formData.get("collectedBy") || "")
+    .trim()
+    .slice(0, 120)
   const sale = await prisma.sale.findUnique({
     where: { id: saleId },
-    select: { id: true, invoiceNumber: true, branchId: true, status: true, collectLater: true, handedOverAt: true, customer: { select: { name: true } } },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      branchId: true,
+      status: true,
+      collectLater: true,
+      handedOverAt: true,
+      customer: { select: { name: true } },
+    },
   })
   if (!sale || !(await canReachBranch(user, sale.branchId))) return { error: "We could not find that sale." }
   if (!sale.collectLater) return { error: "This sale was handed over at the till." }

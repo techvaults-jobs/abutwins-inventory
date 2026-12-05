@@ -10,21 +10,43 @@ import { shiftStock } from "@/lib/concurrency"
 import { shopError } from "@/lib/shop-speak"
 import { branchFilter, canReachBranch, OTHER_SHOP, resolveWritableShopId, viewBranchFilter } from "@/lib/branch-scope"
 import { requireUser } from "@/lib/session"
-import { canApprove, canHardDelete, canManageFinance, canManageStaff, canEditLetterhead, canSeeAllBranches, canSeeCost, canSetOpeningMoney, canSeeProfit, isShopOwner, scopedBranchId } from "@/lib/rbac"
+import {
+  canApprove,
+  canHardDelete,
+  canManageFinance,
+  canManageStaff,
+  canEditLetterhead,
+  canSeeAllBranches,
+  canSeeCost,
+  canSetOpeningMoney,
+  canSeeProfit,
+  isShopOwner,
+  scopedBranchId,
+} from "@/lib/rbac"
 import { can } from "@/lib/permissions"
 import { isLetterheadKey } from "@/lib/letterhead"
 import { formatCurrency, generateDocNumber, money } from "@/lib/utils"
 import { lineValueAfterOrderDiscount, saleTenders, sumSaleTenders } from "@/lib/sale-money"
 import { healOpeningStockBills } from "@/lib/opening-stock-money"
-import { openingStockSupplierWhere, payablePurchaseWhere, groupSupplierLedgers, purchaseBalance, SUPPLIER_PAYMENT_NOTE } from "@/lib/purchase-money"
-import { listPayingBanks, resolveSupplierPayChannel, SUPPLIER_PAYMENT_UNDO_NOTE } from "@/lib/supplier-pay"
-import { reportPeriodWindow, reportPreviousWindow, shopPeriodWindow, shopPreviousWindow, watBounds, watDayKey, type ReportRange } from "@/lib/lagos-day"
-import { writeAudit } from "@/lib/audit"
 import {
-  displayAccountNumber,
-  displayBankName,
-  listedBankClash,
-} from "@/lib/opening-money"
+  openingStockSupplierWhere,
+  payablePurchaseWhere,
+  groupSupplierLedgers,
+  purchaseBalance,
+  SUPPLIER_PAYMENT_NOTE,
+} from "@/lib/purchase-money"
+import { listPayingBanks, resolveSupplierPayChannel, SUPPLIER_PAYMENT_UNDO_NOTE } from "@/lib/supplier-pay"
+import {
+  reportPeriodWindow,
+  reportPreviousWindow,
+  shopPeriodWindow,
+  shopPreviousWindow,
+  watBounds,
+  watDayKey,
+  type ReportRange,
+} from "@/lib/lagos-day"
+import { writeAudit } from "@/lib/audit"
+import { displayAccountNumber, displayBankName, listedBankClash } from "@/lib/opening-money"
 import {
   assertCashAvailable,
   cashSupplierUndoWhere,
@@ -35,7 +57,7 @@ import {
 } from "@/lib/shop-cash"
 import { piecesStillSold, returnedSaleLineIds } from "@/lib/returned-value"
 import { invoiceDues } from "@/lib/account-settled"
-import { receiptsInWindow } from "@/lib/receipts"
+import { receiptsInWindow, type ReceiptLine } from "@/lib/receipts"
 import { customersOwing } from "@/lib/owed"
 import { NO_REACH, reportReach, type ReportReach } from "@/lib/report-reach"
 import { displayPartyName, partyNameKey } from "@/lib/party-key"
@@ -194,9 +216,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
   const cashRevenue = mix.cash
   const bankRevenue = mix.transfer + mix.pos
 
-  const expenditure = expenses
-    .filter((e) => e.approvedAt)
-    .reduce((sum, e) => sum + money(e.amount), 0)
+  const expenditure = expenses.filter((e) => e.approvedAt).reduce((sum, e) => sum + money(e.amount), 0)
   const supplierPayments = purchases.reduce((sum, p) => sum + money(p.paidAmount), 0)
   // Supplier payments made in cash already leave the till as a cash pay-out
   // (see otherCashOuts below). Taking every supplier payment off the bank as
@@ -268,18 +288,13 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
     amount: number
   }> = []
 
-  const namedBankLabelById = new Map(
-    bankAccounts.map((row) => [row.id, `${row.bankName} ${row.accountNumber}`] as const)
-  )
+  const namedBankLabelById = new Map(bankAccounts.map((row) => [row.id, `${row.bankName} ${row.accountNumber}`] as const))
   const salesByBank = new Map<string, number>()
   for (const sale of sales) {
     for (const payment of sale.payments ?? []) {
       if (!payment.bankAccountId) continue
       if (payment.method === "CASH") continue
-      salesByBank.set(
-        payment.bankAccountId,
-        (salesByBank.get(payment.bankAccountId) ?? 0) + money(payment.amount)
-      )
+      salesByBank.set(payment.bankAccountId, (salesByBank.get(payment.bankAccountId) ?? 0) + money(payment.amount))
     }
   }
 
@@ -300,9 +315,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
             amount,
           })
         } else {
-          const bankLabel = payment.bankAccountId
-            ? namedBankLabelById.get(payment.bankAccountId)
-            : null
+          const bankLabel = payment.bankAccountId ? namedBankLabelById.get(payment.bankAccountId) : null
           bankEntries.push({
             id: `${sale.id}-${payment.id}`,
             date: sale.saleDate,
@@ -442,9 +455,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       ...where,
       account: "CASH",
       type: "EXPENSE",
-      ...(approvedExpenseRefs.length
-        ? { OR: [{ reference: null }, { reference: { notIn: approvedExpenseRefs } }] }
-        : {}),
+      ...(approvedExpenseRefs.length ? { OR: [{ reference: null }, { reference: { notIn: approvedExpenseRefs } }] } : {}),
     },
     include: { branch: true },
     orderBy: { createdAt: "desc" },
@@ -488,8 +499,8 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
         : entry.description?.startsWith(OWNER_IN_NOTE)
           ? "Owner's money put in"
           : entry.reference?.startsWith("RTN-")
-          ? "Paid on a replacement"
-          : "Collected on account",
+            ? "Paid on a replacement"
+            : "Collected on account",
       description: entry.description || entry.reference || "Money in",
       amount,
     }
@@ -576,9 +587,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
   // Still in the till, but held for bills waiting for yes: Ask for a shop bill
   // offers the balance less this, so both screens show it.
   const saidNo = await saidNoBillKeys()
-  const cashHeldForBills = expenses
-    .filter((e) => !e.approvedAt && !isSaidNoBill(e, saidNo))
-    .reduce((sum, e) => sum + money(e.amount), 0)
+  const cashHeldForBills = expenses.filter((e) => !e.approvedAt && !isSaidNoBill(e, saidNo)).reduce((sum, e) => sum + money(e.amount), 0)
   const bankBalance = openingBank + bankRevenue + otherBankIn - supplierPaymentsByBank + depositsIn - refundsOut
 
   const seenHouses = new Set(purchases.map((row) => row.supplierId))
@@ -604,12 +613,8 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
         shippingFee: 0,
       })),
   ])
-  const creditors = ledgers
-    .filter((row) => row.owed > 0)
-    .map((row) => ({ id: row.id, name: row.name, owed: row.owed }))
-  const supplierCredits = ledgers
-    .filter((row) => row.surplus > 0)
-    .map((row) => ({ id: row.id, name: row.name, owed: row.surplus }))
+  const creditors = ledgers.filter((row) => row.owed > 0).map((row) => ({ id: row.id, name: row.name, owed: row.owed }))
+  const supplierCredits = ledgers.filter((row) => row.surplus > 0).map((row) => ({ id: row.id, name: row.name, owed: row.surplus }))
 
   return {
     revenue,
@@ -717,7 +722,16 @@ async function unnamedSupplierPayments(branchId: string | null): Promise<Unnamed
           { type: "INCOME", account: "BANK", description: { startsWith: SUPPLIER_PAYMENT_UNDO_NOTE } },
         ],
       },
-      select: { id: true, account: true, type: true, amount: true, reference: true, description: true, bankAccountId: true, createdAt: true },
+      select: {
+        id: true,
+        account: true,
+        type: true,
+        amount: true,
+        reference: true,
+        description: true,
+        bankAccountId: true,
+        createdAt: true,
+      },
       orderBy: { createdAt: "desc" },
     }),
   ])
@@ -727,7 +741,7 @@ async function unnamedSupplierPayments(branchId: string | null): Promise<Unnamed
   const billOf = (row: (typeof moves)[number]) =>
     row.type === "EXPENSE" && row.account !== "SUPPLIER_PAYMENTS"
       ? (row.description ?? "").slice(SUPPLIER_PAYMENT_NOTE.length).split(" ")[0]
-      : row.reference ?? ""
+      : (row.reference ?? "")
   const byBill = new Map<string, typeof moves>()
   for (const row of moves) {
     const invoice = billOf(row)
@@ -870,7 +884,10 @@ export async function nameSupplierPaymentBank(payload: { keys: string[]; bankAcc
       })
     })
   } catch (error) {
-    return { error: error instanceof Error && error.message ? "Could not save the bank for these payments. Nothing was changed." : "Could not save." }
+    return {
+      error:
+        error instanceof Error && error.message ? "Could not save the bank for these payments. Nothing was changed." : "Could not save.",
+    }
   }
 
   revalidateMoneyViews()
@@ -1370,7 +1387,10 @@ export async function getApprovals() {
   const user = await requireUser()
   if (!(await can(user.role, "view.approvals"))) return []
   const rows = await prisma.approval.findMany({
-    include: { requester: { select: { id: true, name: true, email: true, role: true, branchId: true } }, decider: { select: { id: true, name: true, email: true, role: true, branchId: true } } },
+    include: {
+      requester: { select: { id: true, name: true, email: true, role: true, branchId: true } },
+      decider: { select: { id: true, name: true, email: true, role: true, branchId: true } },
+    },
     orderBy: { requestedAt: "desc" },
   })
   if (await canSeeAllBranches(user.role)) return rows
@@ -1439,95 +1459,98 @@ export async function decideApproval(id: string, status: "APPROVED" | "REJECTED"
   if (claimed.count !== 1) return { error: "Somebody has already decided on this one." }
 
   try {
-  if (approval.entityType === "Return" || approval.type === "RETURN") {
-    const record = await prisma.stockReturn.findFirst({
-      where: { OR: [{ id: approval.entityId }, { returnNumber: approval.entityId }] },
-    })
-    if (record) {
-      await prisma.stockReturn.update({
-        where: { id: record.id },
-        data: { status: status === "APPROVED" ? "APPROVED" : "REJECTED", approvedBy: user.id, approvedAt: new Date() },
+    if (approval.entityType === "Return" || approval.type === "RETURN") {
+      const record = await prisma.stockReturn.findFirst({
+        where: { OR: [{ id: approval.entityId }, { returnNumber: approval.entityId }] },
       })
-      if (status === "REJECTED" && record.imeiId) {
-        // Only a phone still waiting on this return. One that has moved on since
-        // keeps its real status, and its shelf count stays true.
-        await prisma.imeiRecord.updateMany({
-          where: { id: record.imeiId, status: "RETURNED" },
-          data: { status: "SOLD" },
+      if (record) {
+        await prisma.stockReturn.update({
+          where: { id: record.id },
+          data: { status: status === "APPROVED" ? "APPROVED" : "REJECTED", approvedBy: user.id, approvedAt: new Date() },
+        })
+        if (status === "REJECTED" && record.imeiId) {
+          // Only a phone still waiting on this return. One that has moved on since
+          // keeps its real status, and its shelf count stays true.
+          await prisma.imeiRecord.updateMany({
+            where: { id: record.imeiId, status: "RETURNED" },
+            data: { status: "SOLD" },
+          })
+        }
+      }
+    }
+
+    if (approval.entityType === "Expense" || approval.type === "EXPENSE") {
+      const expense = await prisma.expense.findFirst({
+        where: { OR: [{ id: approval.entityId }, { expenseNumber: approval.entityId }] },
+      })
+      if (expense && status === "APPROVED") {
+        // The bill and its money-out line are written together, once.
+        await prisma.$transaction(async (tx) => {
+          const marked = await tx.expense.updateMany({
+            where: { id: expense.id, approvedAt: null },
+            data: { approvedBy: user.id, approvedAt: new Date() },
+          })
+          if (marked.count !== 1) return
+          const alreadyPosted = await tx.financeEntry.findFirst({
+            where: { reference: expense.expenseNumber },
+          })
+          if (!alreadyPosted) {
+            await tx.financeEntry.create({
+              data: {
+                branchId: expense.branchId,
+                account: "CASH",
+                type: "EXPENSE",
+                amount: expense.amount,
+                reference: expense.expenseNumber,
+                description: expense.description,
+              },
+            })
+          }
         })
       }
     }
-  }
 
-  if (approval.entityType === "Expense" || approval.type === "EXPENSE") {
-    const expense = await prisma.expense.findFirst({
-      where: { OR: [{ id: approval.entityId }, { expenseNumber: approval.entityId }] },
-    })
-    if (expense && status === "APPROVED") {
-      // The bill and its money-out line are written together, once.
-      await prisma.$transaction(async (tx) => {
-        const marked = await tx.expense.updateMany({
-          where: { id: expense.id, approvedAt: null },
-          data: { approvedBy: user.id, approvedAt: new Date() },
-        })
-        if (marked.count !== 1) return
-        const alreadyPosted = await tx.financeEntry.findFirst({
-          where: { reference: expense.expenseNumber },
-        })
-        if (!alreadyPosted) {
-          await tx.financeEntry.create({
-            data: {
-              branchId: expense.branchId,
-              account: "CASH",
-              type: "EXPENSE",
-              amount: expense.amount,
-              reference: expense.expenseNumber,
-              description: expense.description,
-            },
-          })
-        }
+    if (approval.type === "RECONCILIATION") {
+      const recon = await prisma.reconciliation.findFirst({
+        where: { OR: [{ id: approval.entityId }] },
+        include: { items: true },
       })
-    }
-  }
-
-  if (approval.type === "RECONCILIATION") {
-    const recon = await prisma.reconciliation.findFirst({
-      where: { OR: [{ id: approval.entityId }] },
-      include: { items: true },
-    })
-    if (recon) {
-      // The count and the shelves it sets move together, or not at all: a
-      // failure half way left some shelves set and the count still waiting.
-      await prisma.$transaction(async (tx) => {
-        const decided = await tx.reconciliation.updateMany({
-          where: { id: recon.id, status: { notIn: ["APPROVED", "REJECTED"] } },
-          data: {
-            status: status === "APPROVED" ? "APPROVED" : "REJECTED",
-            approvedBy: user.id,
-            approvedAt: new Date(),
-            completedAt: new Date(),
+      if (recon) {
+        // The count and the shelves it sets move together, or not at all: a
+        // failure half way left some shelves set and the count still waiting.
+        await prisma.$transaction(
+          async (tx) => {
+            const decided = await tx.reconciliation.updateMany({
+              where: { id: recon.id, status: { notIn: ["APPROVED", "REJECTED"] } },
+              data: {
+                status: status === "APPROVED" ? "APPROVED" : "REJECTED",
+                approvedBy: user.id,
+                approvedAt: new Date(),
+                completedAt: new Date(),
+              },
+            })
+            if (decided.count !== 1 || status !== "APPROVED") return
+            for (const item of recon.items) {
+              // Apply what the count found, not the counted figure. Setting the shelf
+              // to the figure put back everything sold between the count and this
+              // approval, so sold phones showed in stock again.
+              await shiftStock(tx, {
+                productId: item.productId,
+                branchId: recon.branchId,
+                delta: item.countedQty - item.expectedQty,
+                lastStockCheck: true,
+                move: {
+                  kind: "COUNT_ADJUST",
+                  reference: `Stock count ${recon.id.slice(-6)}`,
+                  userId: user.id,
+                },
+              })
+            }
           },
-        })
-        if (decided.count !== 1 || status !== "APPROVED") return
-        for (const item of recon.items) {
-          // Apply what the count found, not the counted figure. Setting the shelf
-          // to the figure put back everything sold between the count and this
-          // approval, so sold phones showed in stock again.
-          await shiftStock(tx, {
-            productId: item.productId,
-            branchId: recon.branchId,
-            delta: item.countedQty - item.expectedQty,
-            lastStockCheck: true,
-            move: {
-              kind: "COUNT_ADJUST",
-              reference: `Stock count ${recon.id.slice(-6)}`,
-              userId: user.id,
-            },
-          })
-        }
-      }, { timeout: 60_000 })
+          { timeout: 60_000 }
+        )
+      }
     }
-  }
   } catch (error) {
     // The decision was marked first so that only one lands. If its work failed,
     // put it back: otherwise it reads as decided with nothing done.
@@ -1586,7 +1609,11 @@ export async function getReconciliations() {
   const branchId = await viewBranchFilter(user)
   return prisma.reconciliation.findMany({
     where: branchId ? { branchId } : undefined,
-    include: { branch: true, user: { select: { id: true, name: true, email: true, role: true, branchId: true } }, items: { include: { product: true } } },
+    include: {
+      branch: true,
+      user: { select: { id: true, name: true, email: true, role: true, branchId: true } },
+      items: { include: { product: true } },
+    },
     orderBy: { createdAt: "desc" },
   })
 }
@@ -1633,7 +1660,11 @@ export async function getReconciliationReport(id: string) {
   const atCost = canSeeCost(user.role)
   const [approver, approval, mayApprove] = await Promise.all([
     recon.approvedBy ? prisma.user.findUnique({ where: { id: recon.approvedBy }, select: { name: true } }) : Promise.resolve(null),
-    prisma.approval.findFirst({ where: { type: "RECONCILIATION", entityId: recon.id }, orderBy: { requestedAt: "desc" }, select: { id: true, status: true } }),
+    prisma.approval.findFirst({
+      where: { type: "RECONCILIATION", entityId: recon.id },
+      orderBy: { requestedAt: "desc" },
+      select: { id: true, status: true },
+    }),
     canApprove(user.role),
   ])
 
@@ -1823,7 +1854,9 @@ export async function createStaff(formData: FormData) {
   if (!(await canManageStaff(user.role))) return { error: "You are not allowed to add staff. Ask the main admin." }
 
   const name = String(formData.get("name") || "").trim()
-  const email = String(formData.get("email") || "").trim().toLowerCase()
+  const email = String(formData.get("email") || "")
+    .trim()
+    .toLowerCase()
   const password = String(formData.get("password") || "")
   const role = String(formData.get("role") || "SALES_EXECUTIVE") as UserRole
   const branchId = String(formData.get("branchId") || "") || null
@@ -2096,7 +2129,6 @@ const LETTERHEAD_FIELDS = [
   { key: "company.footer", description: "Thank-you line at the bottom of invoices" },
 ] as const
 
-
 /**
  * Name, logo, address and thank-you line on every printed paper.
  *
@@ -2171,13 +2203,18 @@ export async function saveLetterhead(formData: FormData) {
   return { success: true }
 }
 
-/** One refund or credit note finished in a report's period, as Sales by shop counts it. */
+/**
+ * One refund or credit note on a report: one on the period's invoices (the
+ * Returns figure), or one taken in the period on an older invoice, shown for
+ * information and counted on that invoice's own day.
+ */
 export type ReportReturnLine = {
   id: string
   returnNumber: string
+  /** The shop it counts on: the invoice's shop, else the shop that took it back. */
   branchId: string
   outcome: "REFUND" | "CREDIT_NOTE"
-  /** ISO time the return was finished: the day it counts on. */
+  /** ISO time the return was finished. */
   completedAt: string
   value: number
   items: number
@@ -2190,6 +2227,15 @@ export type ReportReturnLine = {
   saleDate: string | null
   /** The sale was made before the period, so it is not on the period's sales list. */
   earlierSale: boolean
+  /**
+   * In this period's Returns figure: it came off one of the period's
+   * invoices (whenever it was taken back), or off no invoice and was taken
+   * back in the period. False: taken back in the period on an older
+   * invoice, so it lowers that invoice's own day, not this period.
+   */
+  counted: boolean
+  /** Taken back after the period ended, on one of the period's invoices. */
+  takenAfter: boolean
 }
 
 export async function getReportData(
@@ -2212,7 +2258,8 @@ export async function getReportData(
       salesReturns: 0,
       returnsByShop: [] as Array<{ branchId: string; value: number; items: number; cost: number }>,
       returnLines: [] as ReportReturnLine[],
-      receipts: { total: 0, onPeriodSales: 0, debtsCollected: 0, cash: 0, transfer: 0, pos: 0, bank: 0 },
+      receipts: { total: 0, onPeriodSales: 0, debtsCollected: 0, cash: 0, transfer: 0, pos: 0, bank: 0, lines: [] as ReceiptLine[] },
+      paidAfter: { amount: 0, count: 0 },
       waiting: { swaps: 0, swapBalance: 0, returns: 0, returnValue: 0, periodDue: 0 },
       inventory: [],
       debtors: [],
@@ -2254,10 +2301,7 @@ export async function getReportData(
       ? prisma.swap.findMany({
           where: {
             ...workWhere,
-            OR: [
-              { status: "COMPLETED", completedAt: { gte: period.start, lt: period.end } },
-              { status: { in: ["PENDING", "APPROVED"] } },
-            ],
+            OR: [{ status: "COMPLETED", completedAt: { gte: period.start, lt: period.end } }, { status: { in: ["PENDING", "APPROVED"] } }],
           },
           include: { branch: true, customer: true, newProduct: true },
           orderBy: { createdAt: "desc" },
@@ -2269,10 +2313,7 @@ export async function getReportData(
       where: {
         ...workWhere,
         status: { not: "REJECTED" },
-        OR: [
-          { createdAt: { gte: period.start, lt: period.end } },
-          { completedAt: { gte: period.start, lt: period.end } },
-        ],
+        OR: [{ createdAt: { gte: period.start, lt: period.end } }, { completedAt: { gte: period.start, lt: period.end } }],
       },
       include: { branch: true, customer: true, imei: { include: { product: true } } },
       orderBy: { createdAt: "desc" },
@@ -2299,7 +2340,13 @@ export async function getReportData(
       : Promise.resolve([] as Prisma.PurchaseGetPayload<{ include: { supplier: true; branch: true } }>[]),
     prisma.sale.findMany({
       where: { status: "COMPLETED", ...workWhere, saleDate: { gte: prior.start, lt: prior.end } },
-      select: { totalAmount: true, paidAmount: true, creditNoteUsed: true, paymentMethod: true, payments: { select: { method: true, amount: true } } },
+      select: {
+        totalAmount: true,
+        paidAmount: true,
+        creditNoteUsed: true,
+        paymentMethod: true,
+        payments: { select: { method: true, amount: true } },
+      },
     }),
     reach.expenses
       ? prisma.expense.findMany({
@@ -2409,19 +2456,28 @@ export async function getReportData(
   // Money in by the day it arrived, like Balance the till: debts collected in
   // the period count, and a later payment on a period sale does not.
   const [receipts, priorReceipts] = await Promise.all([
-    receiptsInWindow({ branchId, start: period.start, end: period.end, userId: reach.mine ? user.id : undefined }),
+    receiptsInWindow({ branchId, start: period.start, end: period.end, userId: reach.mine ? user.id : undefined, withLines: true }),
     receiptsInWindow({ branchId, start: prior.start, end: prior.end, userId: reach.mine ? user.id : undefined }),
   ])
   const priorExpense = priorExpenses.reduce((sum, row) => sum + money(row.amount), 0)
-  // Sales returns: value taken back on refunds and credit notes finished in
-  // this period. The invoices themselves are never edited, so this is the
-  // line that turns gross sales into net sales.
-  const finishedReturns = await prisma.stockReturn.findMany({
+  // Sales returns, counted on the invoice they came off. The client: a return
+  // made today on a sale from three days ago "should not affect today's
+  // sales ... it should go back and reduce that earlier day's sales". So the
+  // period's Returns figure is every refund and credit note on the period's
+  // own invoices, whenever it was taken back (even after the period ended),
+  // which is how Sales shows it on each invoice. A return on no invoice has
+  // no other day to sit on, so it counts on the day it was taken back.
+  // Returns taken in the period on older invoices are read too, only to be
+  // shown beside the figure: they lower their own invoice's period.
+  const periodSaleIds = new Set(sales.map((sale) => sale.id))
+  const returnRows = await prisma.stockReturn.findMany({
     where: {
-      ...workWhere,
       status: "COMPLETED",
       outcome: { in: ["REFUND", "CREDIT_NOTE"] },
-      completedAt: { gte: period.start, lt: period.end },
+      OR: [
+        ...(periodSaleIds.size ? [{ saleId: { in: [...periodSaleIds] } }] : []),
+        { ...workWhere, completedAt: { gte: period.start, lt: period.end } },
+      ],
     },
     select: {
       id: true,
@@ -2441,10 +2497,14 @@ export async function getReportData(
     },
     orderBy: { completedAt: "asc" },
   })
-  const salesReturns = finishedReturns.reduce(
-    (sum, row) => sum + (money(row.returnValue) || money(row.refundAmount)),
-    0
-  )
+  const saleOfPeriod = new Map(sales.map((sale) => [sale.id, sale]))
+  const countsHere = (row: (typeof returnRows)[number]) => (row.saleId ? periodSaleIds.has(row.saleId) : true)
+  const finishedReturns = returnRows.filter(countsHere)
+  const valueOf = (row: { returnValue: unknown; refundAmount: unknown }) => money(row.returnValue) || money(row.refundAmount)
+  // The shop a return counts on: its invoice's shop, as Sales by shop counts the invoice.
+  const shopOfReturn = (row: (typeof returnRows)[number]) =>
+    (row.saleId ? saleOfPeriod.get(row.saleId)?.branchId : undefined) ?? row.branchId
+  const salesReturns = finishedReturns.reduce((sum, row) => sum + valueOf(row), 0)
   // The same returns shop by shop, with how many items came back and what
   // they cost us when sold, so Sales by shop can go from total sales to the
   // actual sales and the cost of the actual sales. A phone's return points at
@@ -2467,42 +2527,57 @@ export async function getReportData(
     const unitCost = row.saleItem
       ? money(row.saleItem.costPrice) || money(row.saleItem.product.costPrice)
       : phoneLineCost.get(`${row.saleId}:${row.imeiId}`) || money(row.imei?.product.costPrice)
-    const entry = returnsByShop.get(row.branchId) ?? { value: 0, items: 0, cost: 0 }
-    entry.value += money(row.returnValue) || money(row.refundAmount)
+    const shopId = shopOfReturn(row)
+    const entry = returnsByShop.get(shopId) ?? { value: 0, items: 0, cost: 0 }
+    entry.value += valueOf(row)
     entry.items += items
     entry.cost += unitCost * items
-    returnsByShop.set(row.branchId, entry)
+    returnsByShop.set(shopId, entry)
   }
-  // Each return behind the Returns figure, so it can be traced: the sale it
-  // came off, the day that sale was made and the value. A return is counted
-  // the day it is finished, so one taken today on last week's sale lowers
-  // today's actual sales but shows on last week's invoice in Sales.
-  const returnSaleIds = [...new Set(finishedReturns.map((row) => row.saleId).filter((id): id is string => Boolean(id)))]
+  // Each return, so the figure can be traced: the invoice it came off, the
+  // day that invoice was made, when it was taken back, and whether it is in
+  // this period's figure.
+  const returnSaleIds = [...new Set(returnRows.map((row) => row.saleId).filter((id): id is string => Boolean(id)))]
   const returnSales = new Map(
     (returnSaleIds.length
       ? await prisma.sale.findMany({ where: { id: { in: returnSaleIds } }, select: { id: true, invoiceNumber: true, saleDate: true } })
       : []
     ).map((sale) => [sale.id, sale])
   )
-  const returnLines: ReportReturnLine[] = finishedReturns.map((row) => {
+  const returnLines: ReportReturnLine[] = returnRows.map((row) => {
     const sale = row.saleId ? returnSales.get(row.saleId) : undefined
+    const counted = countsHere(row)
+    const completedAt = row.completedAt ?? period.start
     return {
-    id: row.id,
-    returnNumber: row.returnNumber,
-    branchId: row.branchId,
-    outcome: row.outcome === "CREDIT_NOTE" ? "CREDIT_NOTE" : "REFUND",
-    completedAt: (row.completedAt ?? period.start).toISOString(),
-    value: money(row.returnValue) || money(row.refundAmount),
-    items: row.saleItem ? row.quantity || row.saleItem.quantity : 1,
-    item: row.saleItem?.product.name ?? row.imei?.product.name ?? row.notes?.match(/Item: ([^·]+)/)?.[1]?.trim() ?? "Item",
-    unit: row.imei ? row.imei.imei1 || row.imei.serialNumber || "" : "",
-    customer: row.customer?.name ?? "Walk-in",
-    saleId: row.saleId,
-    invoice: sale?.invoiceNumber ?? null,
-    saleDate: sale?.saleDate.toISOString() ?? null,
-    earlierSale: sale ? sale.saleDate < period.start : false,
+      id: row.id,
+      returnNumber: row.returnNumber,
+      branchId: shopOfReturn(row),
+      outcome: row.outcome === "CREDIT_NOTE" ? "CREDIT_NOTE" : "REFUND",
+      completedAt: completedAt.toISOString(),
+      value: valueOf(row),
+      items: row.saleItem ? row.quantity || row.saleItem.quantity : 1,
+      item: row.saleItem?.product.name ?? row.imei?.product.name ?? row.notes?.match(/Item: ([^·]+)/)?.[1]?.trim() ?? "Item",
+      unit: row.imei ? row.imei.imei1 || row.imei.serialNumber || "" : "",
+      customer: row.customer?.name ?? "Walk-in",
+      saleId: row.saleId,
+      invoice: sale?.invoiceNumber ?? null,
+      saleDate: sale?.saleDate.toISOString() ?? null,
+      earlierSale: sale ? sale.saleDate < period.start : false,
+      counted,
+      takenAfter: counted && completedAt >= period.end,
     }
   })
+
+  // Paid after the period ended on the period's own invoices. Not in this
+  // period's Payments received (money counts the day it came in), but the
+  // client wants to see what each period's sales went on to bring in.
+  const paidAfter = periodSaleIds.size
+    ? await prisma.payment.aggregate({
+        where: { saleId: { in: [...periodSaleIds] }, paidAt: { gte: period.end } },
+        _sum: { amount: true },
+        _count: true,
+      })
+    : null
 
   // Already on the Swap Deal and Returns screens but not finished, so their
   // money is in no total yet. Shown beside the totals so Reports and those
@@ -2525,10 +2600,49 @@ export async function getReportData(
   ])
   // Customers owe: the shared rule (see customersOwing), so Home, Reports and
   // Check the books agree for every shop.
-  const shopDebtors = (reach.customers ? await customersOwing(branchId) : []).map((row) => ({
-    ...row,
-    currentBalance: new Prisma.Decimal(row.owed),
-  }))
+  const owingNow = reach.customers ? await customersOwing(branchId) : []
+  // What each customer owes, split by when the debt was run up. The client:
+  // "I want to be able to identify which one is a recent debtors list and
+  // which one is the former one". Current: still unpaid on invoices made in
+  // the period. Later: on invoices made after it (only when the period is
+  // in the past). Before: the rest of what they owe, which is invoices from
+  // before the period and any balance on no invoice (an opening balance, a
+  // repair charge). Each invoice's due is read against the customer's account
+  // the same way Sales reads it (see invoiceDues), and the three always add up
+  // to what the customer owes.
+  const debtSince = owingNow.length
+    ? await prisma.sale.findMany({
+        where: {
+          status: "COMPLETED",
+          customerId: { in: owingNow.map((row) => row.id) },
+          saleDate: { gte: period.start },
+          ...(branchId ? { branchId } : {}),
+        },
+        select: { id: true, customerId: true, status: true, totalAmount: true, paidAmount: true, saleDate: true },
+      })
+    : []
+  const sinceDues = await invoiceDues(debtSince)
+  const dueSplit = new Map<string, { current: number; later: number }>()
+  for (const sale of debtSince) {
+    const due = sinceDues.get(sale.id)?.due ?? 0
+    if (due <= 0) continue
+    const entry = dueSplit.get(sale.customerId!) ?? { current: 0, later: 0 }
+    if (sale.saleDate < period.end) entry.current += due
+    else entry.later += due
+    dueSplit.set(sale.customerId!, entry)
+  }
+  const shopDebtors = owingNow.map((row) => {
+    const split = dueSplit.get(row.id) ?? { current: 0, later: 0 }
+    const current = Math.min(split.current, row.owed)
+    const later = Math.min(split.later, row.owed - current)
+    return {
+      ...row,
+      currentBalance: new Prisma.Decimal(row.owed),
+      owedBefore: Math.max(0, row.owed - current - later),
+      owedCurrent: current,
+      owedLater: later,
+    }
+  })
   const loggedReturns = await prisma.stockReturn.count({
     where: { ...workWhere, createdAt: { gte: period.start, lt: period.end } },
   })
@@ -2548,6 +2662,7 @@ export async function getReportData(
     returnsByShop: [...returnsByShop.entries()].map(([branchId, row]) => ({ branchId, ...row })),
     returnLines,
     receipts,
+    paidAfter: { amount: money(paidAfter?._sum.amount), count: paidAfter?._count ?? 0 },
     salesReturns,
     waiting,
     expenses,
@@ -2568,7 +2683,6 @@ export async function getReportData(
     },
   }
 }
-
 
 /**
  * Every sale line that left the standard price, newest first. This is the
@@ -2767,27 +2881,29 @@ export async function getProfitData(range: ReportRange | "all" = "all", business
       // What the line really fetched once the whole-order discount is shared out.
       const sell = fetched * share
       const list = money(item.listPrice)
-      return [{
-        id: item.id,
-        invoice: sale.invoiceNumber,
-        saleId: sale.id,
-        shop: sale.branch.name,
-        item: item.product.name,
-        storage: item.product.storage,
-        condition: item.product.condition,
-        color: item.product.color,
-        unit: item.imei ? item.imei.imei1 || item.imei.serialNumber || "" : "",
-        quantity: kept,
-        sell,
-        cost,
-        profit: sell - cost,
-        /** 0 when the line carries no snapshot, so the books can flag it. */
-        costIsSnapshot: money(item.costPrice) > 0,
-        list,
-        discount: money(item.discount),
-        priceReason: item.priceReason,
-        date: sale.saleDate,
-      }]
+      return [
+        {
+          id: item.id,
+          invoice: sale.invoiceNumber,
+          saleId: sale.id,
+          shop: sale.branch.name,
+          item: item.product.name,
+          storage: item.product.storage,
+          condition: item.product.condition,
+          color: item.product.color,
+          unit: item.imei ? item.imei.imei1 || item.imei.serialNumber || "" : "",
+          quantity: kept,
+          sell,
+          cost,
+          profit: sell - cost,
+          /** 0 when the line carries no snapshot, so the books can flag it. */
+          costIsSnapshot: money(item.costPrice) > 0,
+          list,
+          discount: money(item.discount),
+          priceReason: item.priceReason,
+          date: sale.saleDate,
+        },
+      ]
     })
   )
 
@@ -2810,8 +2926,7 @@ export async function getProfitData(range: ReportRange | "all" = "all", business
   // total not, or the other way round). Profit reads the lines and Reports the
   // total, so these are the invoices behind any gap between the two screens.
   const mismatched = sales.flatMap((sale) => {
-    const linesTotal =
-      sale.items.reduce((sum, item) => sum + lineValueAfterOrderDiscount(item.totalPrice, sale), 0) + money(sale.tax)
+    const linesTotal = sale.items.reduce((sum, item) => sum + lineValueAfterOrderDiscount(item.totalPrice, sale), 0) + money(sale.tax)
     const invoiceTotal = money(sale.totalAmount)
     return Math.abs(linesTotal - invoiceTotal) >= 1 ? [{ invoice: sale.invoiceNumber, invoiceTotal, linesTotal }] : []
   })

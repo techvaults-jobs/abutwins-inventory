@@ -1,7 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import Link from "next/link"
+import { ChevronDown } from "lucide-react"
 import { DrilldownModal } from "@/components/drilldown-modal"
 import { ShopTag, TableEmpty } from "@/components/shared"
 import { TablePager, usePagedRows } from "@/components/table-pager"
@@ -80,13 +81,16 @@ export function ShopSalesDetail({
     [lines, shopId, all]
   )
   const itemsSold = shopLines.reduce((sum, line) => sum + line.quantity, 0)
-  // The returns behind this shop's Returns figure, oldest first.
+  // Every return read for this shop, oldest first: those in its Returns
+  // figure, and those taken back in the period on older invoices, shown apart.
   const shopReturns = useMemo(
     () => (shopId === null ? [] : all ? returnLines : returnLines.filter((row) => row.branchId === shopId)),
     [returnLines, shopId, all]
   )
-  const earlierReturns = shopReturns.filter((row) => row.earlierSale)
-  const earlierValue = earlierReturns.reduce((sum, row) => sum + row.value, 0)
+  const counted = shopReturns.filter((row) => row.counted)
+  const elsewhere = shopReturns.filter((row) => !row.counted)
+  const groups = returnGroups(counted)
+  const elsewhereValue = sumValue(elsewhere)
   const visible = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return shopLines
@@ -121,7 +125,7 @@ export function ShopSalesDetail({
       ["Sales volume (invoices)", summary.invoices],
       ["Items sold", itemsSold],
       ["Total sales", summary.revenue],
-      ["Returns (refunds and credit notes finished in the period)", summary.returns],
+      ["Returns (refunds and credit notes on this period's invoices)", summary.returns],
       ["Items returned", summary.returnedItems],
       ["Actual sales", summary.actualSales],
       ...(showCost
@@ -136,9 +140,21 @@ export function ShopSalesDetail({
       ...(shopReturns.length
         ? [
             [],
-            ["Returns behind the figure (refunds and credit notes finished in the period)"],
+            ["Returns, counted on the day their invoice was made"],
+            ...groups.map((group) => [group.label, group.rows.length, sumValue(group.rows)]),
+            ["Total returns in this figure", counted.length, summary.returns],
+            ...(elsewhere.length
+              ? [
+                  [
+                    "Taken back in this period on older invoices (not in this figure; counted on those invoices' days)",
+                    elsewhere.length,
+                    elsewhereValue,
+                  ],
+                ]
+              : []),
+            [],
             [
-              "Finished",
+              "Taken back",
               "Return",
               "Customer",
               "Shop",
@@ -146,9 +162,10 @@ export function ShopSalesDetail({
               "IMEI / serial",
               "Qty",
               "Came off invoice",
-              "Sold on",
+              "Invoice date",
               "Refund or credit note",
               "Value",
+              "In this period's figure",
             ],
             ...shopReturns.map((row) => [
               formatDate(row.completedAt),
@@ -162,20 +179,8 @@ export function ShopSalesDetail({
               row.saleDate ? formatDate(row.saleDate) : "",
               row.outcome === "CREDIT_NOTE" ? "Credit note" : "Refund",
               row.value,
+              row.counted ? "Yes" : `No, counts on ${row.saleDate ? formatDate(row.saleDate) : "its invoice's day"}`,
             ]),
-            [
-              "Total returns",
-              "",
-              "",
-              "",
-              "",
-              "",
-              shopReturns.reduce((sum, row) => sum + row.items, 0),
-              "",
-              "",
-              "",
-              shopReturns.reduce((sum, row) => sum + row.value, 0),
-            ],
           ]
         : []),
       [],
@@ -242,7 +247,7 @@ export function ShopSalesDetail({
           <Figure
             label="Returns"
             value={summary.returns > 0 ? `−${formatCurrency(summary.returns)}` : formatCurrency(0)}
-            hint={`${summary.returnedItems} item${summary.returnedItems === 1 ? "" : "s"} back on refunds and credit notes`}
+            hint={`${summary.returnedItems} item${summary.returnedItems === 1 ? "" : "s"} back off this period's invoices`}
           />
           <Figure label="Actual sales" value={formatCurrency(summary.actualSales)} hint="Total sales less returns" />
           <Figure
@@ -273,71 +278,57 @@ export function ShopSalesDetail({
           ) : null}
         </dl>
 
-        {shopReturns.length ? (
+        {counted.length ? (
           <section className="overflow-hidden rounded-lg border border-warning/30" aria-labelledby="shop-returns-heading">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-warning/20 bg-warning-soft/60 px-3 py-2">
               <h3 id="shop-returns-heading" className="text-sm font-semibold">
                 The returns behind −{formatCurrency(summary.returns)}
               </h3>
               <span className="text-xs text-muted-foreground">
-                {shopReturns.length} return{shopReturns.length === 1 ? "" : "s"} finished in this period
+                {counted.length} return{counted.length === 1 ? "" : "s"} on this period&apos;s invoices
               </span>
             </div>
-            {earlierReturns.length ? (
-              <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
-                <span className="font-semibold text-foreground">{formatCurrency(earlierValue)}</span> of this came back on{" "}
-                {earlierReturns.length === 1 ? "a sale" : `${earlierReturns.length} sales`} made before this period. A return counts on the
-                day it is finished, so it lowers this period&apos;s actual sales, while Sales shows it on its own invoice, on the day that
-                invoice was made.
-              </p>
-            ) : null}
-            <ul className="divide-y divide-border">
-              {shopReturns.map((row) => (
-                <li key={row.id} className="grid gap-1 px-3 py-2.5 text-sm sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
-                  <div className="min-w-0">
-                    <p className="font-medium">
-                      {row.item}
-                      {row.items > 1 ? <span className="text-muted-foreground"> × {row.items}</span> : null}
-                      {row.unit ? <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{row.unit}</span> : null}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      <span className="font-mono">{row.returnNumber}</span> · {row.customer} · finished {formatDate(row.completedAt)}
-                      {all ? (
-                        <>
-                          {" "}
-                          · <ShopTag>{byShop.find((shopRow) => shopRow.id === row.branchId)?.code ?? ""}</ShopTag>
-                        </>
-                      ) : null}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {row.invoice && row.saleId ? (
-                        <>
-                          Came off{" "}
-                          <Link href={`/sales/${row.saleId}`} className="font-medium text-primary hover:underline">
-                            {row.invoice}
-                          </Link>
-                          , sold {row.saleDate ? formatDate(row.saleDate) : ""}
-                          {row.earlierSale ? (
-                            <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
-                              Earlier sale
-                            </span>
-                          ) : null}
-                        </>
-                      ) : (
-                        "Not linked to a sale"
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-3 sm:block sm:text-right">
-                    <span className="text-xs text-muted-foreground sm:block">
-                      {row.outcome === "CREDIT_NOTE" ? "Credit note" : "Refund"}
+            <dl className="divide-y divide-border text-sm">
+              {groups.map((group) => (
+                <div key={group.key} className="flex items-baseline justify-between gap-3 px-3 py-2">
+                  <dt>
+                    {group.label}
+                    <span className="ml-1.5 text-xs text-muted-foreground">
+                      {group.rows.length} return{group.rows.length === 1 ? "" : "s"}
                     </span>
-                    <span className="font-semibold tabular-nums text-warning">−{formatCurrency(row.value)}</span>
-                  </div>
-                </li>
+                  </dt>
+                  <dd className="font-semibold tabular-nums text-warning">−{formatCurrency(sumValue(group.rows))}</dd>
+                </div>
               ))}
-            </ul>
+            </dl>
+            <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+              Each return counts on the day its invoice was made, the same as Sales. A return taken today on an older sale lowers that older
+              day&apos;s sales, not today&apos;s.
+            </p>
+            <details className="group border-t border-border">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-primary hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
+                Show each return
+                <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden />
+              </summary>
+              <ReturnList rows={counted} all={all} byShop={byShop} />
+            </details>
           </section>
+        ) : null}
+
+        {elsewhere.length ? (
+          <details className="group overflow-hidden rounded-lg border border-border">
+            <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-2 bg-muted/30 px-3 py-2 text-sm hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+              <span>
+                <span className="font-semibold">Taken back in this period on older invoices: {formatCurrency(elsewhereValue)}</span>
+                <span className="block text-xs text-muted-foreground">
+                  Not in this period&apos;s returns. {elsewhere.length === 1 ? "It lowers" : `These ${elsewhere.length} lower`} the sales of
+                  the day each invoice was made.
+                </span>
+              </span>
+              <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <ReturnList rows={elsewhere} all={all} byShop={byShop} />
+          </details>
         ) : null}
 
         <Input
@@ -450,4 +441,81 @@ export function Figure({
       <dd className="text-[11px] text-muted-foreground">{hint}</dd>
     </div>
   )
+}
+
+export function sumValue(rows: ReportReturnLine[]) {
+  return rows.reduce((sum, row) => sum + row.value, 0)
+}
+
+/** The returns in a period's figure, by when and how they were taken back. */
+export function returnGroups(rows: ReportReturnLine[]) {
+  return [
+    {
+      key: "during",
+      label: "Taken back during this period",
+      rows: rows.filter((row) => row.saleId && !row.takenAfter),
+    },
+    {
+      key: "after",
+      label: "Taken back after this period ended",
+      rows: rows.filter((row) => row.saleId && row.takenAfter),
+    },
+    {
+      key: "unlinked",
+      label: "On no invoice, taken back in this period",
+      rows: rows.filter((row) => !row.saleId),
+    },
+  ].filter((group) => group.rows.length > 0)
+}
+
+export function ReturnList({ rows, all, byShop }: { rows: ReportReturnLine[]; all: boolean; byShop: ShopRow[] }) {
+  return (
+    <ul className="divide-y divide-border border-t border-border">
+      {rows.map((row) => (
+        <li key={row.id} className="grid gap-1 px-3 py-2.5 text-sm sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+          <div className="min-w-0">
+            <p className="font-medium">
+              {row.item}
+              {row.items > 1 ? <span className="text-muted-foreground"> × {row.items}</span> : null}
+              {row.unit ? <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{row.unit}</span> : null}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              <span className="font-mono">{row.returnNumber}</span> · {row.customer} · taken back {formatDate(row.completedAt)}
+              {all ? (
+                <>
+                  {" "}
+                  · <ShopTag>{byShop.find((shopRow) => shopRow.id === row.branchId)?.code ?? ""}</ShopTag>
+                </>
+              ) : null}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {row.invoice && row.saleId ? (
+                <>
+                  Came off{" "}
+                  <Link href={`/sales/${row.saleId}`} className="font-medium text-primary hover:underline">
+                    {row.invoice}
+                  </Link>
+                  , sold {row.saleDate ? formatDate(row.saleDate) : ""}
+                  {!row.counted ? <Tag>Counts on {row.saleDate ? formatDate(row.saleDate) : "its invoice's day"}</Tag> : null}
+                  {row.takenAfter ? <Tag>Taken back later</Tag> : null}
+                </>
+              ) : (
+                "Not linked to a sale"
+              )}
+            </p>
+          </div>
+          <div className="flex items-baseline justify-between gap-3 sm:block sm:text-right">
+            <span className="text-xs text-muted-foreground sm:block">{row.outcome === "CREDIT_NOTE" ? "Credit note" : "Refund"}</span>
+            <span className={`font-semibold tabular-nums ${row.counted ? "text-warning" : "text-muted-foreground"}`}>
+              −{formatCurrency(row.value)}
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Tag({ children }: { children: ReactNode }) {
+  return <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">{children}</span>
 }

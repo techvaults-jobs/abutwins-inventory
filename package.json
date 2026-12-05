@@ -47,6 +47,7 @@
     "check:pickup": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-pickup.ts",
     "check:transfer-reserve": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-transfer-reserve.ts",
     "check:write-off": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-write-off.ts",
+    "check:report-periods": "tsx --tsconfig scripts/action-harness/tsconfig.json scripts/check-report-periods.ts",
     "check:flows": "npm run check:dealers && npm run check:pickup && npm run check:transfer-reserve && npm run check:write-off && npm run check:totals",
     "check:all": "npm run check:actions && npm run check:concurrency && npm run check:branches && npm run check:day-closes && npm run check:payables && npm run check:uploads && npm run check:totals && npm run check:money-in && npm run check:branding && npm run check:batches && npm run check:packs",
     "deploy:build": "node scripts/use-postgres-schema.mjs && prisma validate && prisma generate && tsc --noEmit && eslint . --quiet && (next build || next build)",

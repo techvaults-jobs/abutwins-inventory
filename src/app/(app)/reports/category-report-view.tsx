@@ -220,90 +220,87 @@ export function CategoryReportView({
       </TableShell>
 
       {showBuys ? (
-      <TableShell
-        caption={
-          <>
-            <div>
-              <h2 className="text-sm font-semibold tracking-tight">Bought by category</h2>
-              <p className="text-xs text-muted-foreground">
-                Supplier bills in this period (opening stock left out), set against what sold. Tap a category to see every bill
-                line.
-              </p>
-            </div>
-            <TableDownload
-              filename={`${fileScope}-bought-by-category`}
-              rows={() => [
-                ["Bought by category", scope, periodLabel],
-                [],
-                buysHeader,
-                ...report.buys.map((row) => [row.name, ...buysCells(row)]),
-                [],
-                ["All categories", ...buysCells(buysTotal)],
-              ]}
+        <TableShell
+          caption={
+            <>
+              <div>
+                <h2 className="text-sm font-semibold tracking-tight">Bought by category</h2>
+                <p className="text-xs text-muted-foreground">
+                  Supplier bills in this period (opening stock left out), set against what sold. Tap a category to see every bill line.
+                </p>
+              </div>
+              <TableDownload
+                filename={`${fileScope}-bought-by-category`}
+                rows={() => [
+                  ["Bought by category", scope, periodLabel],
+                  [],
+                  buysHeader,
+                  ...report.buys.map((row) => [row.name, ...buysCells(row)]),
+                  [],
+                  ["All categories", ...buysCells(buysTotal)],
+                ]}
+              />
+            </>
+          }
+          columns={[
+            { label: "Category" },
+            { label: "Qty bought", align: "right" },
+            ...(showBills ? [{ label: "Bought (cost)", align: "right" as const }] : []),
+            { label: "Qty sent back", align: "right" },
+            ...(showBills
+              ? [
+                  { label: "Sent back (cost)", align: "right" as const },
+                  { label: "Net bought", align: "right" as const },
+                ]
+              : []),
+            { label: "Qty sold", align: "right" },
+          ]}
+          footer={
+            <TablePager
+              page={buysPager.page}
+              pageCount={buysPager.pageCount}
+              pageSize={buysPager.pageSize}
+              total={buysPager.total}
+              start={buysPager.start}
+              end={buysPager.end}
+              onPageChange={buysPager.setPage}
+              onPageSizeChange={buysPager.setPageSize}
+              noun="categories"
             />
-          </>
-        }
-        columns={[
-          { label: "Category" },
-          { label: "Qty bought", align: "right" },
-          ...(showBills ? [{ label: "Bought (cost)", align: "right" as const }] : []),
-          { label: "Qty sent back", align: "right" },
-          ...(showBills
-            ? [
-                { label: "Sent back (cost)", align: "right" as const },
-                { label: "Net bought", align: "right" as const },
-              ]
-            : []),
-          { label: "Qty sold", align: "right" },
-        ]}
-        footer={
-          <TablePager
-            page={buysPager.page}
-            pageCount={buysPager.pageCount}
-            pageSize={buysPager.pageSize}
-            total={buysPager.total}
-            start={buysPager.start}
-            end={buysPager.end}
-            onPageChange={buysPager.setPage}
-            onPageSizeChange={buysPager.setPageSize}
-            noun="categories"
-          />
-        }
-      >
-        {buysPager.pageRows.map((row) => (
-          <tr key={row.id} {...rowProps("buys", row.id, `See every bill line in ${row.name}`)} className={rowClass}>
-            <NameCell name={row.name} />
-            <td className="text-right num">{row.qtyBought}</td>
-            {showBills ? <td className="text-right num">{formatCurrency(row.bought)}</td> : null}
-            <td className="text-right num">{row.qtySentBack || "—"}</td>
-            {showBills ? (
-              <>
-                <td className="text-right num text-warning">{row.sentBack ? formatCurrency(row.sentBack) : "—"}</td>
-                <td className="text-right num font-semibold">{formatCurrency(row.netBought)}</td>
-              </>
-            ) : null}
-            <td className="text-right num">{row.qtySold}</td>
-          </tr>
-        ))}
-        {report.buys.length > 1 ? (
-          <tr {...rowProps("buys", "ALL", "See every bill line in every category")} className={totalClass}>
-            <NameCell name="All categories" />
-            <td className="text-right num">{buysTotal.qtyBought}</td>
-            {showBills ? <td className="text-right num">{formatCurrency(buysTotal.bought)}</td> : null}
-            <td className="text-right num">{buysTotal.qtySentBack}</td>
-            {showBills ? (
-              <>
-                <td className="text-right num text-warning">{formatCurrency(buysTotal.sentBack)}</td>
-                <td className="text-right num">{formatCurrency(buysTotal.netBought)}</td>
-              </>
-            ) : null}
-            <td className="text-right num">{buysTotal.qtySold}</td>
-          </tr>
-        ) : null}
-        {report.buys.length === 0 ? (
-          <TableEmpty colSpan={showBills ? 7 : 4}>No supplier bill in this time.</TableEmpty>
-        ) : null}
-      </TableShell>
+          }
+        >
+          {buysPager.pageRows.map((row) => (
+            <tr key={row.id} {...rowProps("buys", row.id, `See every bill line in ${row.name}`)} className={rowClass}>
+              <NameCell name={row.name} />
+              <td className="text-right num">{row.qtyBought}</td>
+              {showBills ? <td className="text-right num">{formatCurrency(row.bought)}</td> : null}
+              <td className="text-right num">{row.qtySentBack || "—"}</td>
+              {showBills ? (
+                <>
+                  <td className="text-right num text-warning">{row.sentBack ? formatCurrency(row.sentBack) : "—"}</td>
+                  <td className="text-right num font-semibold">{formatCurrency(row.netBought)}</td>
+                </>
+              ) : null}
+              <td className="text-right num">{row.qtySold}</td>
+            </tr>
+          ))}
+          {report.buys.length > 1 ? (
+            <tr {...rowProps("buys", "ALL", "See every bill line in every category")} className={totalClass}>
+              <NameCell name="All categories" />
+              <td className="text-right num">{buysTotal.qtyBought}</td>
+              {showBills ? <td className="text-right num">{formatCurrency(buysTotal.bought)}</td> : null}
+              <td className="text-right num">{buysTotal.qtySentBack}</td>
+              {showBills ? (
+                <>
+                  <td className="text-right num text-warning">{formatCurrency(buysTotal.sentBack)}</td>
+                  <td className="text-right num">{formatCurrency(buysTotal.netBought)}</td>
+                </>
+              ) : null}
+              <td className="text-right num">{buysTotal.qtySold}</td>
+            </tr>
+          ) : null}
+          {report.buys.length === 0 ? <TableEmpty colSpan={showBills ? 7 : 4}>No supplier bill in this time.</TableEmpty> : null}
+        </TableShell>
       ) : null}
 
       <CategorySalesDetail
@@ -354,9 +351,9 @@ function CategorySalesDetail({
 }) {
   const [query, setQuery] = useState("")
   const all = open === "ALL"
-  const row = all ? null : report.sales.find((entry) => entry.id === open) ?? null
+  const row = all ? null : (report.sales.find((entry) => entry.id === open) ?? null)
   const figures = all ? total : row
-  const name = all ? "Every category" : row?.name ?? ""
+  const name = all ? "Every category" : (row?.name ?? "")
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
 
   const sold = useMemo(
@@ -439,9 +436,17 @@ function CategorySalesDetail({
       <div className="space-y-4 p-4">
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Figure label="Total sales" value={formatCurrency(figures?.totalSales ?? 0)} hint={`${figures?.qty ?? 0} items sold`} />
-          <Figure label="Total return value" value={formatCurrency(figures?.returns ?? 0)} hint={`${back.length} return${back.length === 1 ? "" : "s"} finished`} />
+          <Figure
+            label="Total return value"
+            value={formatCurrency(figures?.returns ?? 0)}
+            hint={`${back.length} return${back.length === 1 ? "" : "s"} on this period's invoices`}
+          />
           <Figure label="Actual sales" value={formatCurrency(figures?.actualSales ?? 0)} hint="Sales less returns" />
-          <Figure label="Payment received" value={formatCurrency(figures?.received ?? 0)} hint="Money in this period, shared by item value" />
+          <Figure
+            label="Payment received"
+            value={formatCurrency(figures?.received ?? 0)}
+            hint="Money in this period, shared by item value"
+          />
           {showCost ? (
             <>
               <Figure label="Actual cost on sales" value={formatCurrency(figures?.actualCost ?? 0)} hint="Cost sold less cost returned" />
@@ -588,9 +593,9 @@ function CategoryBuysDetail({
 }) {
   const [query, setQuery] = useState("")
   const all = open === "ALL"
-  const row = all ? null : report.buys.find((entry) => entry.id === open) ?? null
+  const row = all ? null : (report.buys.find((entry) => entry.id === open) ?? null)
   const figures = all ? total : row
-  const name = all ? "Every category" : row?.name ?? ""
+  const name = all ? "Every category" : (row?.name ?? "")
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const categoryName = (id: string) => report.buys.find((entry) => entry.id === id)?.name ?? ""
 

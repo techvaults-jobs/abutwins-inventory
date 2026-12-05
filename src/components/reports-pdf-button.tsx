@@ -8,7 +8,7 @@ import { formatLagosStamp } from "@/lib/lagos-day"
 import { letterheadFromCompany } from "@/lib/letterhead"
 import { drawPdfLetterhead, drawPdfPaperFooter, loadLogoDataUrl } from "@/lib/pdf-letterhead"
 import type { ReportsPack } from "@/lib/reports-pack"
-import { reportShows, reportsKpis, shopActuals } from "@/lib/reports-pack"
+import { reportShows, reportSplits, reportsKpis, shopActuals } from "@/lib/reports-pack"
 import { groupOwedHouses } from "@/lib/purchase-money"
 
 const NAVY: [number, number, number] = [0, 27, 206]
@@ -153,72 +153,82 @@ export function ReportsPdfButton({ data }: { data: ReportsPack }) {
         })
       }
 
+      section("Payments received")
+      reportSplits(data).received.forEach((line) => row(line.label, formatPdfMoney(line.value)))
+      row("Total payments received", formatPdfMoney(data.totals.collected), PAPER)
+      if (data.receipts.paidAfter && data.receipts.paidAfter.amount > 0) {
+        row("Paid after this period on its invoices (not in this total)", formatPdfMoney(data.receipts.paidAfter.amount))
+      }
+
       const shows = reportShows(data)
       if (shows.customers) {
-      section("Customers who still owe us")
-      if (data.debtors.length === 0) {
-        row("Nobody owes us money right now", "")
-      } else {
-        data.debtors.forEach((item, index) => {
-          row(`${item.name}  ·  ${item.shop}`, formatPdfMoney(item.amount), index % 2 ? PAPER : undefined)
-        })
-      }
+        section("Customers who still owe us")
+        if (data.debtors.length === 0) {
+          row("Nobody owes us money right now", "")
+        } else {
+          reportSplits(data).owing.forEach((line) => row(line.label, formatPdfMoney(line.value), PAPER))
+          data.debtors.forEach((item, index) => {
+            const split =
+              item.current !== undefined
+                ? `  (before ${formatPdfMoney(item.before ?? 0)} · this period ${formatPdfMoney(item.current)}${item.later ? ` · after ${formatPdfMoney(item.later)}` : ""})`
+                : ""
+            row(`${item.name}  ·  ${item.shop}${split}`, formatPdfMoney(item.amount), index % 2 ? PAPER : undefined)
+          })
+        }
       }
 
       if (shows.suppliers) {
-      section("Still owed to suppliers")
-      if (data.creditors.length === 0) {
-        row("Nothing is owed to suppliers", "")
-      } else {
-        const houses = groupOwedHouses(data.creditors)
-        houses.forEach((house, houseIndex) => {
-          row(house.name, formatPdfMoney(house.owed), houseIndex % 2 ? PAPER : undefined)
-          house.bills.forEach((item) => {
-            row(`  ${item.invoice}  ·  ${item.shop}`, formatPdfMoney(item.owed), houseIndex % 2 ? PAPER : undefined)
+        section("Still owed to suppliers")
+        if (data.creditors.length === 0) {
+          row("Nothing is owed to suppliers", "")
+        } else {
+          const houses = groupOwedHouses(data.creditors)
+          houses.forEach((house, houseIndex) => {
+            row(house.name, formatPdfMoney(house.owed), houseIndex % 2 ? PAPER : undefined)
+            house.bills.forEach((item) => {
+              row(`  ${item.invoice}  ·  ${item.shop}`, formatPdfMoney(item.owed), houseIndex % 2 ? PAPER : undefined)
+            })
           })
-        })
-      }
+        }
 
-      section("Suppliers who owe us")
-      if ((data.supplierCredits ?? []).length === 0) {
-        row("No supplier owes us after send-backs", "")
-      } else {
-        const houses = groupOwedHouses(data.supplierCredits ?? [])
-        houses.forEach((house, houseIndex) => {
-          row(house.name, formatPdfMoney(house.owed), houseIndex % 2 ? PAPER : undefined)
-          house.bills.forEach((item) => {
-            row(`  ${item.invoice}  ·  ${item.shop}`, formatPdfMoney(item.owed), houseIndex % 2 ? PAPER : undefined)
+        section("Suppliers who owe us")
+        if ((data.supplierCredits ?? []).length === 0) {
+          row("No supplier owes us after send-backs", "")
+        } else {
+          const houses = groupOwedHouses(data.supplierCredits ?? [])
+          houses.forEach((house, houseIndex) => {
+            row(house.name, formatPdfMoney(house.owed), houseIndex % 2 ? PAPER : undefined)
+            house.bills.forEach((item) => {
+              row(`  ${item.invoice}  ·  ${item.shop}`, formatPdfMoney(item.owed), houseIndex % 2 ? PAPER : undefined)
+            })
           })
-        })
-      }
-
+        }
       }
 
       if (shows.purchases) {
-      section("Returns to suppliers")
-      if (!(data.supplierReturns ?? []).length) {
-        row("Nothing was sent back to a supplier in this period", "")
-      } else {
-        ;(data.supplierReturns ?? []).forEach((house, houseIndex) => {
-          const tint = houseIndex % 2 ? PAPER : undefined
-          row(`${house.supplier}  ·  ${house.units} unit${house.units === 1 ? "" : "s"}`, formatPdfMoney(house.value), tint)
-          house.lines.forEach((line) => {
-            row(`  ${line.reference}  ·  ${line.item}  ·  ${line.imei}  ·  ${line.shop}`, formatPdfMoney(line.value), tint)
+        section("Returns to suppliers")
+        if (!(data.supplierReturns ?? []).length) {
+          row("Nothing was sent back to a supplier in this period", "")
+        } else {
+          ;(data.supplierReturns ?? []).forEach((house, houseIndex) => {
+            const tint = houseIndex % 2 ? PAPER : undefined
+            row(`${house.supplier}  ·  ${house.units} unit${house.units === 1 ? "" : "s"}`, formatPdfMoney(house.value), tint)
+            house.lines.forEach((line) => {
+              row(`  ${line.reference}  ·  ${line.item}  ·  ${line.imei}  ·  ${line.shop}`, formatPdfMoney(line.value), tint)
+            })
           })
-        })
-      }
-
+        }
       }
 
       if (shows.stock) {
-      section("Low stock warning")
-      if (data.lowStock.length === 0) {
-        row("No items below the low-stock warning", "")
-      } else {
-        data.lowStock.forEach((item, index) => {
-          row(`${item.product}  ·  ${item.shop}`, `${item.quantity} / min ${item.min}`, index % 2 ? PAPER : undefined)
-        })
-      }
+        section("Low stock warning")
+        if (data.lowStock.length === 0) {
+          row("No items below the low-stock warning", "")
+        } else {
+          data.lowStock.forEach((item, index) => {
+            row(`${item.product}  ·  ${item.shop}`, `${item.quantity} / min ${item.min}`, index % 2 ? PAPER : undefined)
+          })
+        }
       }
 
       y += 4

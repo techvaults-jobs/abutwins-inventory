@@ -27,7 +27,19 @@ import type { SupplierReturnRow } from "@/app/actions/supplier-returns"
 type ShopRow = ReportsPack["byShop"][number]
 
 function emptyShopRow(branch: { id: string; code: string; name: string }): ShopRow {
-  return { id: branch.id, code: branch.code, name: branch.name, revenue: 0, cost: 0, collected: 0, tickets: 0, items: 0, returns: 0, returnedItems: 0, returnCost: 0 }
+  return {
+    id: branch.id,
+    code: branch.code,
+    name: branch.name,
+    revenue: 0,
+    cost: 0,
+    collected: 0,
+    tickets: 0,
+    items: 0,
+    returns: 0,
+    returnedItems: 0,
+    returnCost: 0,
+  }
 }
 
 function shopOf(branch: { name: string; code: string }) {
@@ -72,7 +84,10 @@ export default async function ReportsPage({
     : { shops: [], lines: [], boughtSince: [] }
   const revenue = data.sales.reduce((sum, sale) => sum + money(sale.totalAmount), 0)
   // What returns already cleared on each invoice, so its balance reads true.
-  const returnedOnSales = await returnedValueBySale(prisma, data.sales.map((sale) => sale.id))
+  const returnedOnSales = await returnedValueBySale(
+    prisma,
+    data.sales.map((sale) => sale.id)
+  )
   // Money in by the day it arrived (see receiptsInWindow), matching the till.
   const collected = data.receipts.total
   const expense = data.expenses.reduce((sum, row) => sum + money(row.amount), 0)
@@ -94,10 +109,7 @@ export default async function ReportsPage({
   // Only lines this shop carries; an item it never stocked is not "low" there.
   const stocked = await stockedPairs(selectedBranchId)
   const lowStock = data.inventory.filter((row) =>
-    isLowStock(
-      { ...row, everStocked: row.quantity > 0 || stocked.has(shelfKey(row.productId, row.branchId)) },
-      settings.lowStockThreshold
-    )
+    isLowStock({ ...row, everStocked: row.quantity > 0 || stocked.has(shelfKey(row.productId, row.branchId)) }, settings.lowStockThreshold)
   )
 
   // Every item on the period's invoices, for Total cost and for the list that
@@ -117,7 +129,14 @@ export default async function ReportsPage({
             totalPrice: true,
             costPrice: true,
             product: {
-              select: { name: true, storage: true, condition: true, costPrice: true, categoryId: true, category: { select: { name: true } } },
+              select: {
+                name: true,
+                storage: true,
+                condition: true,
+                costPrice: true,
+                categoryId: true,
+                category: { select: { name: true } },
+              },
             },
             imei: { select: { imei1: true, serialNumber: true } },
           },
@@ -148,8 +167,7 @@ export default async function ReportsPage({
         sold: lineValueAfterOrderDiscount(line.totalPrice, sale),
         cost: unitCost * line.quantity,
         returned:
-          returnedLines.saleItemIds.has(line.id) ||
-          (line.imeiId ? returnedLines.imeiOnSale.has(`${sale.id}:${line.imeiId}`) : false),
+          returnedLines.saleItemIds.has(line.id) || (line.imeiId ? returnedLines.imeiOnSale.has(`${sale.id}:${line.imeiId}`) : false),
         categoryId: line.product.categoryId,
         category: line.product.category.name,
       },
@@ -157,9 +175,7 @@ export default async function ReportsPage({
   })
   shopLines.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.invoice.localeCompare(b.invoice)))
 
-  const shopRows = data.sales.reduce<
-    Record<string, ShopRow>
-  >((acc, sale) => {
+  const shopRows = data.sales.reduce<Record<string, ShopRow>>((acc, sale) => {
     const key = sale.branch.id
     acc[key] = acc[key] ?? emptyShopRow({ id: key, code: sale.branch.code, name: sale.branch.name })
     acc[key].revenue += money(sale.totalAmount)
@@ -195,9 +211,9 @@ export default async function ReportsPage({
       shopRows[branch.id].collected = collected
     })
   )
-  // Refunds and credit notes finished in the period, shop by shop: the same
-  // returns as the Total sales card's "after returns", so the shop lines add
-  // up to it. A shop that only took returns in the period still gets a line.
+  // Refunds and credit notes on the period's invoices (and those on no
+  // invoice taken back in the period), shop by shop: the same returns as the
+  // Total sales card's "after returns", so the shop lines add up to it.
   for (const row of data.returnsByShop) {
     const branch = branches.find((shop) => shop.id === row.branchId)
     if (!shopRows[row.branchId] && !branch) continue
@@ -247,7 +263,7 @@ export default async function ReportsPage({
     to: data.period.to,
     compare: data.prior,
     waiting: data.waiting,
-    receipts: { onPeriodSales: data.receipts.onPeriodSales, debtsCollected: data.receipts.debtsCollected },
+    receipts: { onPeriodSales: data.receipts.onPeriodSales, debtsCollected: data.receipts.debtsCollected, paidAfter: data.paidAfter },
     totals: {
       revenue,
       salesReturns: data.salesReturns,
@@ -256,6 +272,9 @@ export default async function ReportsPage({
       stock,
       invoices: data.sales.length,
       owing,
+      owingBefore: data.debtors.reduce((sum, row) => sum + row.owedBefore, 0),
+      owingCurrent: data.debtors.reduce((sum, row) => sum + row.owedCurrent, 0),
+      owingLater: data.debtors.reduce((sum, row) => sum + row.owedLater, 0),
       swaps: swapValue,
       swapBalance,
       returns: data.loggedReturns,
@@ -274,6 +293,9 @@ export default async function ReportsPage({
       name: row.name,
       shop: row.branch.code,
       amount: money(row.currentBalance),
+      before: row.owedBefore,
+      current: row.owedCurrent,
+      later: row.owedLater,
     })),
     creditors: data.creditors.map((row) => ({
       id: row.id,
@@ -291,7 +313,15 @@ export default async function ReportsPage({
     })),
     supplierReturns: Object.values(
       supplierReturns.rows.reduce<
-        Record<string, { supplier: string; units: number; value: number; lines: Array<{ reference: string; item: string; imei: string; shop: string; value: number }> }>
+        Record<
+          string,
+          {
+            supplier: string
+            units: number
+            value: number
+            lines: Array<{ reference: string; item: string; imei: string; shop: string; value: number }>
+          }
+        >
       >((acc, row) => {
         const entry = (acc[row.supplier] ??= { supplier: row.supplier, units: 0, value: 0, lines: [] })
         entry.units += 1
@@ -381,6 +411,7 @@ export default async function ReportsPage({
         }))}
         shopLines={shopLines}
         returnLines={data.returnLines}
+        receiptLines={data.receipts.lines}
         categories={categories}
         opening={plainMoney(opening)}
         branches={branches.map(({ id, name, code }) => ({ id, name, code }))}
@@ -397,4 +428,3 @@ export default async function ReportsPage({
     </div>
   )
 }
-

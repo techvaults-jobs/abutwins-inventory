@@ -147,9 +147,7 @@ export async function getCategoryReport(args: {
   const cost = (value: number) => (args.showCost ? value : 0)
   const billValue = (value: number) => (args.showCost || args.showBillValues ? value : 0)
   const own = args.userId ? { userId: args.userId } : {}
-  const takenBy = args.userId
-    ? { OR: [{ receivedByUserId: args.userId }, { receivedByUserId: null, sale: { userId: args.userId } }] }
-    : {}
+  const takenBy = args.userId ? { OR: [{ receivedByUserId: args.userId }, { receivedByUserId: null, sale: { userId: args.userId } }] } : {}
   const withPurchases = args.purchases ?? true
 
   const [lines, finishedReturns, payments, legacy, offInvoice, purchases, sendBacks] = await Promise.all([
@@ -159,9 +157,18 @@ export async function getCategoryReport(args: {
           select: { saleId: true, quantity: true, totalPrice: true, costPrice: true, product: { select: productSelect } },
         })
       : Promise.resolve([]),
-    // The same returns as the Sales returns card: refunds and credit notes finished in the period.
+    // The same returns as the Sales returns card: refunds and credit notes on
+    // the period's own invoices, whenever they were taken back, and those on
+    // no invoice taken back in the period.
     prisma.stockReturn.findMany({
-      where: { ...shop, ...own, status: "COMPLETED", outcome: { in: ["REFUND", "CREDIT_NOTE"] }, completedAt: window },
+      where: {
+        status: "COMPLETED",
+        outcome: { in: ["REFUND", "CREDIT_NOTE"] },
+        OR: [
+          ...(args.sales.length ? [{ saleId: { in: args.sales.map((sale) => sale.id) } }] : []),
+          { ...shop, ...own, saleId: null, completedAt: window },
+        ],
+      },
       select: {
         id: true,
         returnNumber: true,
@@ -311,7 +318,12 @@ export async function getCategoryReport(args: {
   const paidLines = paidSaleIds.length
     ? await prisma.saleItem.findMany({
         where: { saleId: { in: paidSaleIds } },
-        select: { saleId: true, totalPrice: true, product: { select: productSelect }, sale: { select: { subtotal: true, discount: true } } },
+        select: {
+          saleId: true,
+          totalPrice: true,
+          product: { select: productSelect },
+          sale: { select: { subtotal: true, discount: true } },
+        },
       })
     : []
   const sharesBySale = new Map<string, Array<{ id: string; value: number }>>()
