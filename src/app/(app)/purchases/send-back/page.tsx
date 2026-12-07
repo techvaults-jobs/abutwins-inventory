@@ -49,6 +49,12 @@ export default async function SendBackToSupplierPage() {
             <p className="mt-0.5 text-xs text-muted-foreground">
               Every unit ever sent back, grouped by supplier, with values and Excel export.
             </p>
+            <Link href="/purchases/replacement" className="mt-3 block text-sm font-medium text-primary hover:underline">
+              Receive a replacement →
+            </Link>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              When the supplier sends new goods for units that went back, free or with an extra charge.
+            </p>
           </div>
         </SectionCard>
       }

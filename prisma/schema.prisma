@@ -1142,8 +1142,14 @@ model SupplierReturnLine {
   userId      String?
   user        User?      @relation(fields: [userId], references: [id])
   sentAt      DateTime   @default(now())
+  /// When the supplier's replacement for this unit came in (Receive a
+  /// replacement). Empty while we still wait for one.
+  replacedAt     DateTime?
+  /// The replacement bill (RPL-…) the new goods came in on.
+  replacementRef String?
 
   @@unique([reference, imeiId])
+  @@index([replacementRef])
   @@index([sentAt])
   @@index([supplierId])
   @@index([branchId])

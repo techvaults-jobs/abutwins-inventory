@@ -39,6 +39,7 @@ import {
   Tags,
   TrendingUp,
   Truck,
+  RefreshCcw,
   Undo2,
   Upload,
   UserRoundCog,
@@ -200,6 +201,7 @@ export const navGroups: NavGroup[] = [
           { name: "Supplier bills", href: "/purchases", icon: Truck, hint: "Every supplier bill, paid and owed" },
           { name: "Book expected goods", href: "/purchases/new", icon: PlusCircle, hint: "A supplier carton on its way" },
           { name: "Send back to supplier", href: "/purchases/send-back", icon: Undo2, hint: "Phones going back to the supplier" },
+          { name: "Receive a replacement", href: "/purchases/replacement", icon: RefreshCcw, hint: "New goods for units we sent back" },
         ],
       },
       {

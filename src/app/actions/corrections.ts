@@ -14,6 +14,7 @@ import { isOpeningStockPurchase } from "@/lib/purchase-money"
 import { displayAccountNumber, displayBankName, listedBankClash } from "@/lib/opening-money"
 import { shopError } from "@/lib/shop-speak"
 import { formatCurrency, money } from "@/lib/utils"
+import { REPLACEMENT_SOURCE } from "@/lib/supplier-replacement"
 
 /**
  * The CEO's and the main admin's corrections for a whole record entered by
@@ -268,7 +269,10 @@ export async function cancelSupplierBill(formData: FormData) {
   if (money(bill.paidAmount) > 0.005) {
     return { error: `${formatCurrency(money(bill.paidAmount))} has been paid on this bill. Undo the supplier payments first, then cancel it.` }
   }
-  if (money(bill.returnedAmount) > 0.005 || bill._count.supplierReturnLines > 0) {
+  // A replacement bill's returnedAmount is the part settled by goods sent back
+  // earlier, not a send-back of its own goods, so only its own lines count.
+  const isReplacement = bill.source === REPLACEMENT_SOURCE
+  if ((!isReplacement && money(bill.returnedAmount) > 0.005) || bill._count.supplierReturnLines > 0) {
     return { error: "Goods on this bill were sent back to the supplier. A bill with send-backs cannot be cancelled." }
   }
   if (bill.incomingLots.some((lot) => lot.status === "PENDING_APPROVAL")) {
@@ -379,6 +383,14 @@ export async function cancelSupplierBill(formData: FormData) {
         await tx.incomingLot.updateMany({
           where: { purchaseId: bill.id, status: { in: ["COMING", "ARRIVED"] } },
           data: { status: "CANCELLED" },
+        })
+      }
+
+      // The units this replacement bill stood for are waiting for one again.
+      if (isReplacement) {
+        await tx.supplierReturnLine.updateMany({
+          where: { replacementRef: bill.invoiceNumber },
+          data: { replacedAt: null, replacementRef: null },
         })
       }
 

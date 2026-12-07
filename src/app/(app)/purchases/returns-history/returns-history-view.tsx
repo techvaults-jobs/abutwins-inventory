@@ -99,7 +99,7 @@ export function ReturnsHistoryView({ rows, canUndo = false }: { rows: SupplierRe
 
   function exportDetail() {
     return [
-      ["Date", "Reference", "Supplier", "Shop", "Item", "IMEI / Serial", "Supplier bill", "Value (₦)", "Money effect", "Source", "Done by"],
+      ["Date", "Reference", "Supplier", "Shop", "Item", "IMEI / Serial", "Supplier bill", "Value (₦)", "Money effect", "Source", "Done by", "Replacement bill"],
       ...filtered.map((row) => [
         formatShopWhen(row.sentAt),
         row.reference,
@@ -112,6 +112,7 @@ export function ReturnsHistoryView({ rows, canUndo = false }: { rows: SupplierRe
         row.effect,
         row.source === "CUSTOMER_RETURN" ? "From a customer return" : "Send back to supplier",
         row.by,
+        row.replacement ?? "",
       ]),
     ]
   }
@@ -301,10 +302,19 @@ export function ReturnsHistoryView({ rows, canUndo = false }: { rows: SupplierRe
                   {row.bill ?? <span className="text-muted-foreground">—</span>}
                 </td>
                 <td className="text-right tabular-nums font-semibold">{formatCurrency(row.value)}</td>
-                <td className="hidden text-xs text-muted-foreground lg:table-cell">{row.effect}</td>
+                <td className="hidden text-xs text-muted-foreground lg:table-cell">
+                  {row.effect}
+                  {row.replacement ? (
+                    <span className="mt-0.5 block">
+                      <TonePill tone="success">Replaced · {row.replacement}</TonePill>
+                    </span>
+                  ) : null}
+                </td>
                 {canUndo ? (
                   <td className="min-w-48">
-                    {row.source === "SEND_BACK" ? (
+                    {row.replacement ? (
+                      <span className="text-xs text-muted-foreground">Replacement received on {row.replacement}</span>
+                    ) : row.source === "SEND_BACK" ? (
                       <UndoSendBack row={row} />
                     ) : (
                       <Link href="/returns" className="text-xs font-medium text-primary hover:underline">

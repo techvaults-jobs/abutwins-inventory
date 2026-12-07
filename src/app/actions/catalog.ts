@@ -14,7 +14,9 @@ import { shopError } from "@/lib/shop-speak"
 import { UNSAFE_KEYS } from "@/lib/table-file"
 import { parseShopCondition, shopConditionHelp } from "@/lib/conditions"
 import { makeOpeningSku } from "@/lib/opening-stock"
-import { LIVE_UNIT_STATUSES } from "@/lib/unit-identity"
+import { cleanUnitCode, defaultIdentityFor, LIVE_UNIT_STATUSES, unitCodeProblem, unitIdentityColumns, unitIdentityLabel } from "@/lib/unit-identity"
+import { bookCameBack, CAME_BACK_NOTE, sortComingBack } from "@/lib/unit-comeback"
+import { readUnitCodes } from "@/lib/supplier-replacement"
 import { money } from "@/lib/utils"
 import { readPack } from "@/lib/packs"
 
@@ -302,24 +304,27 @@ export async function addProductQuantity(formData: FormData) {
   }
 
   const productId = String(formData.get("productId") || "").trim()
-  const quantity = Number(formData.get("quantity") || 0)
   if (!productId) return { error: "Pick the item to add." }
-  if (!Number.isInteger(quantity) || quantity <= 0) return { error: "Type a whole number of pieces greater than 0." }
 
   const product = await prisma.product.findFirst({
     where: { id: productId, isActive: true },
     select: { id: true, name: true, tracking: true, tracksExpiry: true },
   })
   if (!product) return { error: "That item is no longer on the list. Refresh and pick it again." }
-  if (product.tracking !== "NONE") {
-    return { error: "This item is tracked by IMEI or serial number. Add phones and other numbered items one at a time." }
-  }
   if (product.tracksExpiry) return { error: "This item tracks expiry. Use Upload stock to enter its batch and expiry details." }
 
   const shop = await resolveWritableShopId(user, String(formData.get("branchId") || ""))
   if ("error" in shop) return { error: shop.error }
   const activeShop = await prisma.branch.findFirst({ where: { id: shop.shopId, isActive: true }, select: { id: true } })
   if (!activeShop) return { error: "That shop is not open. Pick an open shop and try again." }
+
+  // Phones and laptops are counted by their numbers, one unit per IMEI or serial.
+  if (product.tracking !== "NONE") {
+    return addNumberedUnits({ user, product, branchId: shop.shopId, raw: String(formData.get("codes") || "") })
+  }
+
+  const quantity = Number(formData.get("quantity") || 0)
+  if (!Number.isInteger(quantity) || quantity <= 0) return { error: "Type a whole number of pieces greater than 0." }
   try {
     await prisma.$transaction(async (tx) => {
       await shiftStock(tx, {
@@ -344,6 +349,104 @@ export async function addProductQuantity(formData: FormData) {
   }
   for (const path of ["/products", "/products/new", "/inventory", "/pos", "/reports"]) revalidatePath(path)
   return { success: true }
+}
+
+/** The most numbers one save on Add one item takes; a bigger delivery goes on Upload stock. */
+const MAX_UNITS_PER_ADD = 200
+
+/**
+ * Add one item, for an item counted by its numbers: every IMEI or serial typed
+ * or scanned becomes one unit on the shop shelf. Like the countable quantity
+ * beside it, no supplier bill is written and no money is owed, so the unit
+ * carries no supplier: goods from a supplier, and replacements for goods sent
+ * back, come in on Upload stock or Receive a replacement, where the money is.
+ */
+async function addNumberedUnits(input: {
+  user: Awaited<ReturnType<typeof requireUser>>
+  product: { id: string; name: string; tracking: ProductTracking }
+  branchId: string
+  raw: string
+}) {
+  const { user, product, branchId } = input
+  const kind = defaultIdentityFor(product.tracking)
+  const what = unitIdentityLabel(kind)
+  const typed = readUnitCodes(input.raw).map(cleanUnitCode)
+  if (!typed.length) return { error: `Type or scan the ${what} of each unit, one per line.` }
+  if (typed.length > MAX_UNITS_PER_ADD) {
+    return { error: `That is ${typed.length} numbers. Add up to ${MAX_UNITS_PER_ADD} at a time, or use Upload stock for a big delivery.` }
+  }
+  const twice = typed.filter((code, index) => typed.indexOf(code) !== index)
+  if (twice.length) return { error: `${[...new Set(twice)].join(", ")} is typed more than once. Each unit has its own number.` }
+  const wrong = typed.map((code) => unitCodeProblem(kind, code)).filter(Boolean)
+  if (wrong.length) return { error: wrong.slice(0, 3).join(" ") + (wrong.length > 3 ? ` And ${wrong.length - 3} more.` : "") }
+
+  // A number still in a shop cannot be added twice. One that left the shop
+  // (sold, swapped out, sent back) comes back on its own record, as it does
+  // on One phone at a time.
+  const { back, held } = await sortComingBack(prisma, typed)
+  if (held.size) {
+    const reasons = [...new Set(held.values())]
+    return { error: reasons.slice(0, 3).join(" ") + (reasons.length > 3 ? ` And ${reasons.length - 3} more.` : "") + " Nothing was added." }
+  }
+  const fresh = typed.filter((code) => !back.has(code))
+  const cameBack = [...new Map([...back.values()].map((unit) => [unit.id, unit])).values()]
+  const note = "Added on Add one item · no supplier bill"
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      for (const unit of cameBack) {
+        await bookCameBack(tx, unit, {
+          data: { productId: product.id, branchId, supplierId: null, purchaseId: null, status: "IN_STOCK", notes: `${CAME_BACK_NOTE} · ${note}` },
+          reference: "Add one item",
+          userId: user.id,
+        })
+      }
+      if (fresh.length) {
+        await tx.imeiRecord.createMany({
+          data: fresh.map((code) => ({
+            ...unitIdentityColumns({ kind, imei1: code }),
+            productId: product.id,
+            branchId,
+            status: "IN_STOCK" as const,
+            notes: note,
+          })),
+        })
+      }
+      await shiftStock(tx, {
+        productId: product.id,
+        branchId,
+        delta: fresh.length + cameBack.length,
+        move: { kind: "RECEIVED", reference: "Add one item", userId: user.id },
+      })
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "CREATE",
+          entityType: "IMEIRecord",
+          entityId: `${product.id}:${branchId}`,
+          newValue: JSON.stringify({
+            product: product.name,
+            identity: what,
+            units: typed,
+            cameBack: cameBack.map((unit) => unit.imei1),
+            source: "Add one item",
+            noPurchaseRecorded: true,
+          }),
+          branchId,
+        },
+      })
+    })
+  } catch (error) {
+    return { error: shopError(error, "We could not add these units to the shelf. Nothing was added.") }
+  }
+  for (const path of ["/products", "/products/new", "/inventory", "/imei", "/pos", "/reports"]) revalidatePath(path)
+  const count = fresh.length + cameBack.length
+  return {
+    success: true,
+    message:
+      `${count} ${product.name} ${count === 1 ? "unit is" : "units are"} on the shelf.` +
+      (cameBack.length ? ` ${cameBack.length} of them had left the shop before and came back; their history is kept.` : ""),
+  }
 }
 
 /**

@@ -2595,6 +2595,9 @@ export async function undoReturnSendBack(formData: FormData) {
   const line = await prisma.supplierReturnLine.findUnique({
     where: { reference_imeiId: { reference: record.returnNumber, imeiId: record.imeiId } },
   })
+  if (line?.replacedAt) {
+    return { error: `The supplier already sent a replacement for this phone on ${line.replacementRef}. Cancel that replacement bill first if it was booked by mistake.` }
+  }
   const cost = line ? money(line.cost) : 0
   const effect = line?.moneyEffect ?? "no-supplier"
 
@@ -2666,7 +2669,10 @@ export async function undoReturnSendBack(formData: FormData) {
           data: { creditBalance: { decrement: cost.toFixed(2) } },
         })
       }
-      if (line) await tx.supplierReturnLine.delete({ where: { id: line.id } })
+      if (line) {
+        const removed = await tx.supplierReturnLine.deleteMany({ where: { id: line.id, replacedAt: null } })
+        if (removed.count !== 1) throw new ConflictError("The supplier's replacement for this phone came in meanwhile. Refresh to see it.")
+      }
 
       const back = await tx.imeiRecord.updateMany({
         where: { id: record.imeiId!, status: "RETURNED_TO_SUPPLIER" },
@@ -4657,6 +4663,9 @@ export async function undoSupplierSendBack(formData: FormData) {
   if (line.imei.status !== "RETURNED_TO_SUPPLIER") {
     return { error: `${line.imei.imei1} is ${line.imei.status.replace(/_/g, " ").toLowerCase()} now, so this send-back cannot bring it back.` }
   }
+  if (line.replacedAt) {
+    return { error: `${line.supplier.name} already sent a replacement for ${line.imei.imei1} on ${line.replacementRef}. Cancel that replacement bill first if it was booked by mistake.` }
+  }
 
   // What the phone was before it went: the per-unit entry the send-back
   // wrote to Who did what holds it. Older entries without it were In shop.
@@ -4693,8 +4702,8 @@ export async function undoSupplierSendBack(formData: FormData) {
         })
       }
 
-      const removed = await tx.supplierReturnLine.deleteMany({ where: { id: line.id } })
-      if (removed.count !== 1) throw new ConflictError("Someone already undid this send-back. Refresh to see it.")
+      const removed = await tx.supplierReturnLine.deleteMany({ where: { id: line.id, replacedAt: null } })
+      if (removed.count !== 1) throw new ConflictError("Someone already undid this send-back, or its replacement came in. Refresh to see it.")
 
       const back = await tx.imeiRecord.updateMany({
         where: { id: line.imeiId, status: "RETURNED_TO_SUPPLIER" },

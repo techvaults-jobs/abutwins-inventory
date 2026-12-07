@@ -64,6 +64,7 @@ export const pageTitles: Record<string, string> = {
   "/suppliers/new": "Add a supplier",
   "/purchases/new": "Book expected goods",
   "/purchases/send-back": "Send back to supplier",
+  "/purchases/replacement": "Receive a replacement",
   "/incoming/new": "Book goods coming",
   "/expenses/new": "Ask for a shop bill",
   "/branches/new": "Open a shop",

@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { createProduct, getProductLookups, getProducts } from "@/app/actions/catalog"
 import { ActionForm } from "@/components/action-form"
 import { ExpiryToggle } from "@/components/expiry-toggle"
@@ -58,13 +59,25 @@ export default async function NewProductPage() {
               <span className="font-medium text-foreground">All shops or one shop</span> decides where the name first
               appears. All shops is the usual choice so every branch can pick it.
             </li>
-            <li><span className="font-medium text-foreground">Stock quantity</span> can be added for countable items without a supplier bill or payment. Phones and serial-numbered items still need their IMEI or serial entered one at a time.</li>
+            <li>
+              <span className="font-medium text-foreground">More stock</span> for an item already on the system goes on
+              without a supplier bill or payment: a quantity for countable items, or one IMEI or serial number per unit
+              for phones and laptops (scan them one after the other, or paste a list).
+            </li>
+            <li>
+              <span className="font-medium text-foreground">A replacement from a supplier</span> for goods we sent back
+              goes on{" "}
+              <Link href="/purchases/replacement" className="font-medium text-primary hover:underline">
+                Receive a replacement
+              </Link>
+              , so any extra the supplier charges lands on their account.
+            </li>
           </ul>
         </SectionCard>
       }
     >
       {canReceive ? (
-        <SectionCard title="Add quantity for an item already on the system">
+        <SectionCard title="Add stock for an item already on the system">
           <AddStockQuantity
             products={products.map(({ id, name, storage, color, condition, tracking, tracksExpiry }) => ({ id, name, storage, color, condition, tracking, tracksExpiry }))}
             shops={stockShops}
@@ -110,7 +123,7 @@ export default async function NewProductPage() {
             </FormField>
             {canReceive ? (
               <>
-                <FormField label="Quantity to put on the shelf now" hint="For items counted by pieces. Leave 0 if you are only adding the name. Phones and serial-numbered items are received with their numbers, one at a time.">
+                <FormField label="Quantity to put on the shelf now" hint="For items counted by pieces. Leave 0 if you are only adding the name. For phones and laptops, save the name first, then add each IMEI or serial above.">
                   <Input name="initialQuantity" type="number" inputMode="numeric" min={0} step={1} defaultValue={0} />
                 </FormField>
                 <FormField label="Shop receiving this quantity">

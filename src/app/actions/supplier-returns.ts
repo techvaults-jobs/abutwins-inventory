@@ -24,6 +24,8 @@ export type SupplierReturnRow = {
   effect: string
   source: "SEND_BACK" | "CUSTOMER_RETURN"
   by: string
+  /** The replacement bill (RPL-…) the supplier's new goods came in on; null while we still wait. */
+  replacement: string | null
 }
 
 /**
@@ -77,6 +79,7 @@ export async function getSupplierReturnsReport(requestedBranchId?: string, range
     effect: moneyEffectWords(line.moneyEffect),
     source: line.source === "CUSTOMER_RETURN" ? "CUSTOMER_RETURN" : "SEND_BACK",
     by: line.user?.name || line.user?.email || "—",
+    replacement: line.replacementRef,
   }))
   return { rows, from: period.from, to: period.to }
 }
@@ -129,6 +132,7 @@ export async function getSupplierReturnsHistory(requestedBranchId?: string) {
     effect: moneyEffectWords(line.moneyEffect),
     source: line.source === "CUSTOMER_RETURN" ? "CUSTOMER_RETURN" : "SEND_BACK",
     by: line.user?.name || line.user?.email || "—",
+    replacement: line.replacementRef,
   }))
 
   return { rows }

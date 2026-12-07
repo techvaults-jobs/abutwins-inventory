@@ -42,6 +42,9 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
               </Link>
             </Button>
             <Button asChild variant="outline">
+              <Link href="/purchases/replacement">Receive a replacement</Link>
+            </Button>
+            <Button asChild variant="outline">
               <Link href="/purchases/send-back">
                 <Undo2 className="mr-1.5 h-4 w-4" /> Send back
                 {returnUnits.length ? (
