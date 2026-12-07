@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { DecisionModal } from "@/components/ui/decision-modal"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
+import { SearchSelect } from "@/components/search-select"
 import { Textarea } from "@/components/ui/textarea"
 import { readUnitCodes, replacementBillPlan } from "@/lib/supplier-replacement"
 import { formatCurrency } from "@/lib/utils"
@@ -44,6 +45,7 @@ export function ReplacementForm({
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
 
+  const productOptions = useMemo(() => products.map((row) => ({ value: row.id, label: row.label })), [products])
   const productById = useMemo(() => new Map(products.map((row) => [row.id, row])), [products])
   const suppliers = useMemo(() => {
     const seen = new Map<string, { id: string; name: string; count: number }>()
@@ -195,14 +197,13 @@ export function ReplacementForm({
             return (
               <div key={line.key} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <FormField label={`Item ${index + 1}`}>
-                  <Select value={line.productId} onChange={(event) => updateLine(line.key, { productId: event.target.value })}>
-                    <option value="">Pick the item that came</option>
-                    {products.map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {row.label}
-                      </option>
-                    ))}
-                  </Select>
+                  <SearchSelect
+                    ariaLabel={`Item ${index + 1}`}
+                    placeholder="Type the item that came, then pick"
+                    options={productOptions}
+                    value={line.productId}
+                    onChange={(productId) => updateLine(line.key, { productId })}
+                  />
                 </FormField>
                 <div className="flex items-end">
                   <Button

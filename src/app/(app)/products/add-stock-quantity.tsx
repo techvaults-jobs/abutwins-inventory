@@ -7,6 +7,8 @@ import { FormField } from "@/components/form-field"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { SearchSelect } from "@/components/search-select"
+import { formatCondition } from "@/lib/status"
 import { readUnitCodes } from "@/lib/supplier-replacement"
 
 type ProductChoice = { id: string; name: string; storage: string | null; color: string | null; condition: string; tracking: string; tracksExpiry: boolean }
@@ -24,6 +26,12 @@ export function AddStockQuantity({ products, shops }: { products: ProductChoice[
   if (!choices.length) {
     return <p className="text-sm text-muted-foreground">No items are on the list yet. Add a product name below first.</p>
   }
+  const options = choices.map((product) => ({
+    value: product.id,
+    label:
+      [product.name, product.storage, product.color, formatCondition(product.condition)].filter(Boolean).join(" · ") +
+      (product.tracking === "IMEI" ? " · by IMEI" : product.tracking === "SERIAL" ? " · by serial" : ""),
+  }))
   const picked = choices.find((product) => product.id === productId)
   const numbered = picked ? picked.tracking !== "NONE" : false
   const what = picked?.tracking === "SERIAL" ? "serial number" : "IMEI"
@@ -43,15 +51,15 @@ export function AddStockQuantity({ products, shops }: { products: ProductChoice[
       className="grid gap-4 sm:grid-cols-2"
     >
       <FormField label="Choose an item already on the system" className="sm:col-span-2">
-        <Select name="productId" required emptyLabel="Pick an item" value={productId} onChange={(event) => setProductId(event.target.value)}>
-          <option value="">Pick an item</option>
-          {choices.map((product) => (
-            <option key={product.id} value={product.id}>
-              {[product.name, product.storage, product.color, product.condition].filter(Boolean).join(" · ")}
-              {product.tracking === "IMEI" ? " · by IMEI" : product.tracking === "SERIAL" ? " · by serial" : ""}
-            </option>
-          ))}
-        </Select>
+        <SearchSelect
+          name="productId"
+          required
+          ariaLabel="Choose an item already on the system"
+          placeholder="Type the item name, storage or colour, then pick"
+          options={options}
+          value={productId}
+          onChange={setProductId}
+        />
       </FormField>
       {numbered ? (
         <FormField
