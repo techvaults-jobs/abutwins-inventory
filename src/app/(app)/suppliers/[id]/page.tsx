@@ -8,6 +8,8 @@ import { SupplierPayPanel, type PayShop } from "./supplier-pay-panel"
 import { requireUser } from "@/lib/session"
 import { SupplierOpeningCard } from "./supplier-opening-card"
 import { SupplierBillsDownload } from "./supplier-bills-download"
+import { SupplierContras } from "./supplier-contras"
+import { getSupplierContras } from "@/app/actions/contra"
 import { linkPeriod, watDayKey } from "@/lib/lagos-day"
 import { PeriodPicker } from "@/components/period-picker"
 import { statusLabel } from "@/lib/status"
@@ -33,7 +35,7 @@ export default async function SupplierDetailPage({
   const period = linkPeriod(await searchParams)
   const supplier = await getSupplier(id)
   if (!supplier) notFound()
-  const opening = await getSupplierOpening(id)
+  const [opening, contras] = await Promise.all([getSupplierOpening(id), getSupplierContras(id)])
   const me = await requireUser()
   // Only a house added by mistake, with nothing on record, can be removed.
   const removable =
@@ -225,6 +227,7 @@ export default async function SupplierDetailPage({
               banks={payingBanks}
               canPay={canPay}
             />
+            <SupplierContras rows={contras} />
           </div>
         </div>
       )}

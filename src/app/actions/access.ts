@@ -325,8 +325,21 @@ export async function reverseSupplierPayment(formData: FormData) {
   })
   const undone = moves.filter((row) => row.type === "INCOME").map((row) => row.description ?? "").join(" ")
   const last = moves.find((row) => row.type === "EXPENSE" && !undone.includes(`payment ${row.id}`)) ?? null
-  const amount = last ? Number(last.amount) : paid
-  const undo = Math.min(amount, paid)
+  // Part of what is paid may be a contra with a customer: no money left for
+  // it, so none may come back. Only money paid can be undone here; a contra
+  // is undone on the customer's page.
+  const contra = await prisma.accountOffsetBill.findMany({
+    where: { purchaseId: purchase.id, offset: { undoneAt: null } },
+    select: { amount: true, offset: { select: { reference: true } } },
+  })
+  const byContra = contra.reduce((sum, row) => sum + money(row.amount), 0)
+  const moneyPaid = money(paid - byContra)
+  if (moneyPaid <= 0.005) {
+    const refs = [...new Set(contra.map((row) => row.offset.reference))].join(", ")
+    return { error: `What is paid on this bill was paid by contra (${refs}), not money. Undo the contra on the customer's page.` }
+  }
+  const amount = last ? Number(last.amount) : moneyPaid
+  const undo = Math.min(amount, moneyPaid)
   // Cash paid to a supplier came out of the till, so undoing it puts it back
   // in the till. It used to go back to the bank whatever way it left: the
   // till stayed short by the payment and the bank read high by the same.

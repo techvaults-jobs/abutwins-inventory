@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils"
 import { canApprove, canHardDelete, isShopOwner } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
 import { OpeningBalanceCard } from "./opening-balance-card"
+import { ContraPanel } from "./contra-panel"
+import { getContraSetup } from "@/app/actions/contra"
 import { PeriodPicker } from "@/components/period-picker"
 import { linkPeriod } from "@/lib/lagos-day"
 
@@ -28,7 +30,7 @@ export default async function CustomerDetailPage({
 }) {
   const { id } = await params
   const period = linkPeriod(await searchParams)
-  const [found, opening] = await Promise.all([getCustomer(id), getCustomerOpening(id)])
+  const [found, opening, contra] = await Promise.all([getCustomer(id), getCustomerOpening(id), getContraSetup(id)])
   if (!found || !opening) notFound()
   // A statement for a period: every line and invoice dated in it (not only the
   // latest few), with the balance brought forward and carried at the end.
@@ -80,6 +82,11 @@ export default async function CustomerDetailPage({
   const lineLabel = (entry: { type: string; reference: string | null; description: string | null }) => {
     if (entry.type === "REFUND" && entry.reference?.startsWith("RTN-") && !paidBack.has(entry.reference)) {
       return { tag: "Returned · debt cleared", tone: "text-success", note: "No money was paid out on this return." }
+    }
+    if (entry.reference?.startsWith("CTR-")) {
+      return entry.type === "PAYMENT"
+        ? { tag: "Contra (what we owed them)", tone: "text-success", note: null as string | null }
+        : { tag: "Contra undone", tone: "text-warning", note: null as string | null }
     }
     if (entry.type === "ADJUSTMENT" && entry.reference?.startsWith("OBAL")) {
       return { tag: "Opening balance", tone: "text-warning", note: null as string | null }
@@ -147,12 +154,21 @@ export default async function CustomerDetailPage({
             canChange={opening.canChange}
           />
         </div>
-        <div className="surface-card self-start p-5 md:col-span-2">
-          <h3 className="mb-3 font-semibold">Collect money</h3>
-          <ActionForm action={collectPayment} submit="Record payment" className="grid gap-3 md:grid-cols-1 md:items-end">
-            <input type="hidden" name="customerId" value={customer.id} />
-            <CollectMoneyFields banks={banks} allowSplit />
-          </ActionForm>
+        <div className="space-y-4 self-start md:col-span-2">
+          <div className="surface-card p-5">
+            <h3 className="mb-3 font-semibold">Collect money</h3>
+            <ActionForm action={collectPayment} submit="Record payment" className="grid gap-3 md:grid-cols-1 md:items-end">
+              <input type="hidden" name="customerId" value={customer.id} />
+              <CollectMoneyFields banks={banks} allowSplit />
+            </ActionForm>
+          </div>
+          <ContraPanel
+            customer={{ id: customer.id, name: customer.name, owing: money(customer.currentBalance) }}
+            allowed={contra.allowed}
+            suppliers={contra.suppliers}
+            history={contra.history}
+            canUndo={contra.canUndo}
+          />
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between print:hidden">

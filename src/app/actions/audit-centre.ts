@@ -124,7 +124,7 @@ export async function getRecordTrail(raw: string) {
         where: {
           customerId: theSale.customerId,
           createdAt: { gte: theSale.createdAt },
-          OR: [{ reference: { startsWith: "OBAL-" } }, { reference: { startsWith: "PAY-" } }],
+          OR: [{ reference: { startsWith: "OBAL-" } }, { reference: { startsWith: "PAY-" } }, { reference: { startsWith: "CTR-" } }],
         },
         orderBy: { createdAt: "asc" },
         take: 20,

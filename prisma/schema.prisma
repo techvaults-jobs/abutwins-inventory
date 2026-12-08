@@ -294,6 +294,7 @@ model User {
   cashDeposits    CashDeposit[]
   supplierReturnLines SupplierReturnLine[]
   consignments    Consignment[]
+  accountOffsets AccountOffset[]
 
   @@index([email])
   @@index([branchId])
@@ -341,6 +342,7 @@ model Branch {
   openingCashBy   String?
   supplierReturnLines SupplierReturnLine[]
   consignments    Consignment[]
+  accountOffsets AccountOffset[]
 
   @@index([code])
   @@index([isActive])
@@ -644,6 +646,7 @@ model Supplier {
   incomingLots  IncomingLot[]
   stockReturns  StockReturn[]
   supplierReturnLines SupplierReturnLine[]
+  accountOffsets AccountOffset[]
 
   @@index([isActive])
   @@index([kind])
@@ -685,6 +688,7 @@ model Purchase {
   imeiRecords  ImeiRecord[]
   openingStock OpeningStock?
   supplierReturnLines SupplierReturnLine[]
+  accountOffsetBills AccountOffsetBill[]
 
   @@index([invoiceNumber])
   @@index([supplierId])
@@ -850,6 +854,7 @@ model Customer {
   swaps         Swap[]
   repairs       Repair[]
   consignments  Consignment[]
+  accountOffsets AccountOffset[]
 
   @@index([phone])
   @@index([branchId])
@@ -1519,4 +1524,49 @@ model ConsignmentLine {
   @@index([consignmentId])
   @@index([imeiId])
   @@index([productId])
+}
+
+/// A contra (offset): what we owe a supplier used to pay what the same person,
+/// as a customer, owes us. The supplier's unpaid bills are marked paid, oldest
+/// first, and the customer's balance comes down by the same amount; what is
+/// past their debt stays on their account as credit for the till. No money
+/// moves, so nothing goes on the till, the bank or Money in and out.
+model AccountOffset {
+  id         String    @id @default(cuid())
+  /// CTR-…, on the customer's statement and in Who did what.
+  reference  String    @unique
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id])
+  supplierId String
+  supplier   Supplier  @relation(fields: [supplierId], references: [id])
+  /// The shop whose supplier bills were settled.
+  branchId   String
+  branch     Branch    @relation(fields: [branchId], references: [id])
+  amount     Decimal
+  note       String?
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  createdAt  DateTime  @default(now())
+  /// Set when the CEO or main admin undid it: the bills owe again, the customer too.
+  undoneAt   DateTime?
+  undoReason String?
+
+  bills AccountOffsetBill[]
+
+  @@index([customerId])
+  @@index([supplierId])
+  @@index([createdAt])
+}
+
+/// How much of one contra went on one supplier bill.
+model AccountOffsetBill {
+  id         String        @id @default(cuid())
+  offsetId   String
+  offset     AccountOffset @relation(fields: [offsetId], references: [id], onDelete: Cascade)
+  purchaseId String
+  purchase   Purchase      @relation(fields: [purchaseId], references: [id])
+  amount     Decimal
+
+  @@index([offsetId])
+  @@index([purchaseId])
 }
