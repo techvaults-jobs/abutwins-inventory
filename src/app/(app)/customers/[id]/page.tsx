@@ -324,6 +324,20 @@ function AccountSummaryCard({
     { label: "Corrections (cancelled sales, undone payments, moved invoices)", value: summary.other },
   ].filter((row) => Math.abs(row.value) > 0.005 || row.label === "Goods bought" || row.label === "Money paid to us")
 
+  // Where the credit went. From the start, what was given less what was
+  // spent at the till and what is left went against invoices they had not
+  // paid: without that line, given − spent ≠ left and the buyer reads it as
+  // credit gone missing.
+  const given = -Math.min(0, summary.creditNotes)
+  const left = Math.max(0, -end)
+  const againstDebt = money(given - summary.creditUsed - left)
+  const credit: Array<{ label: string; value: string; total?: boolean }> = [
+    { label: "Given (returns and swaps)", value: formatCurrency(given) },
+    { label: "Spent at the till on purchases", value: `−${formatCurrency(summary.creditUsed)}` },
+    ...(start === null && againstDebt > 0.005 ? [{ label: "Paid off invoices they still owed on", value: `−${formatCurrency(againstDebt)}` }] : []),
+    ...(start === null ? [{ label: "Left to spend", value: formatCurrency(left), total: true }] : []),
+  ]
+
   return (
     <div className="surface-card p-5">
       <h3 className="font-semibold">{start === null ? "The account from the start" : "The account in this period"}</h3>
@@ -355,13 +369,18 @@ function AccountSummaryCard({
         </dl>
         <div className="space-y-3 text-sm">
           <div className="rounded-lg bg-muted/40 p-3">
-            <p className="font-medium">Credit notes</p>
-            <p className="text-muted-foreground">
-              Given {formatCurrency(-Math.min(0, summary.creditNotes))} · spent on purchases {formatCurrency(summary.creditUsed)}
-              {start === null ? ` · left to spend ${formatCurrency(Math.max(0, -end))}` : ""}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              What was spent is inside Goods bought: those purchases were paid from their credit, not with money.
+            <p className="mb-2 font-medium">Credit notes</p>
+            <dl className="space-y-1">
+              {credit.map((row) => (
+                <div key={row.label} className={cn("flex justify-between gap-3", row.total && "border-t border-border/60 pt-1 font-medium")}>
+                  <dt className={row.total ? undefined : "text-muted-foreground"}>{row.label}</dt>
+                  <dd className="shrink-0 tabular-nums">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Credit is not kept apart from what they owe: while an invoice is still unpaid, new credit pays it off first. Those
+              invoices read Cleared on account under Purchases.
             </p>
           </div>
           {summary.refunded > 0.005 ? (
