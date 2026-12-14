@@ -34,6 +34,7 @@ export default async function ReconciliationPage() {
       id: row.product.id,
       name: row.product.name,
       sku: row.product.sku,
+      numbered: row.product.tracking !== "NONE",
       costPrice: money(atCost ? row.product.costPrice : row.product.sellingPrice),
       brand: { name: row.product.brand.name },
       category: row.product.category ? { name: row.product.category.name } : null,

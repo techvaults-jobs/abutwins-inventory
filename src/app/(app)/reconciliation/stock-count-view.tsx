@@ -28,6 +28,8 @@ type StockItem = {
     id: string
     name: string
     sku: string
+    /** Counted by IMEI or serial: each unit needs its number to be sold. */
+    numbered?: boolean
     costPrice: number
     brand?: { name: string }
     category?: { name: string } | null
@@ -427,6 +429,11 @@ export function StockCountView({
                   ) : (
                     <span className="text-muted-foreground">0</span>
                   )}
+                  {diff > 0 && row.product.numbered ? (
+                    <p className="mx-auto mt-1 max-w-40 text-[11px] font-normal leading-snug text-warning">
+                      Sold by IMEI: after approval, record {diff === 1 ? "its IMEI" : "their IMEIs"} on Home, IMEI vs shop count, or the till cannot sell {diff === 1 ? "it" : "them"}.
+                    </p>
+                  ) : null}
                 </td>
                 <td className="text-right">
                   {diff > 0 ? (

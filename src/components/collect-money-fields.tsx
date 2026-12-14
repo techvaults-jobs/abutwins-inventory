@@ -22,6 +22,7 @@ export function CollectMoneyFields({
   amountName = "amount",
   allowSplit = false,
   allowDiscount = false,
+  downPayment,
 }: {
   banks: ShopBankOption[]
   defaultAmount?: number
@@ -34,6 +35,12 @@ export function CollectMoneyFields({
    * the amount still owed.
    */
   allowDiscount?: boolean
+  /**
+   * On a customer's account: money past what they owe (or any money, when they
+   * owe nothing) can stay on the account as a down payment to spend at the
+   * till, instead of change. `owing` is what they owe now.
+   */
+  downPayment?: { owing: number }
 }) {
   const [method, setMethod] = useState<"CASH" | "TRANSFER">(banks.length ? "TRANSFER" : "CASH")
   const [bankAccountId, setBankAccountId] = useState(banks[0]?.id ?? "")
@@ -43,11 +50,18 @@ export function CollectMoneyFields({
   )
   const [paymentRef, setPaymentRef] = useState("")
   const [discount, setDiscount] = useState("")
+  const [keepExtra, setKeepExtra] = useState(false)
 
   // Whole naira only. A box that took kobo let ₦100,000.03 through on a
   // ₦100,000 payment, and the stray kobo then showed on the till and the books.
   if (allowSplit) {
     const bankTyped = Math.max(0, Number(bankAmount) || 0)
+    const cashTyped = Math.max(0, Number(cashAmount) || 0)
+    const typedTotal = cashTyped + bankTyped
+    const owingNow = Math.max(0, downPayment?.owing ?? 0)
+    // Owing nothing, all of it is a down payment: there is no other way to take it.
+    const advanceOnly = downPayment != null && owingNow <= 0
+    const extra = Math.max(0, typedTotal - owingNow)
     const owed = defaultAmount ?? 0
     const discountTyped = Math.max(0, Number(discount) || 0)
     const afterDiscount = Math.max(0, owed - discountTyped)
@@ -176,6 +190,42 @@ export function CollectMoneyFields({
         ) : (
           <input type="hidden" name="bankAccountId" value="" />
         )}
+        {downPayment ? (
+          advanceOnly ? (
+            <div className="rounded-lg border border-info/30 bg-info/5 p-3 text-sm md:col-span-full">
+              <input type="hidden" name="keepExtra" value="1" />
+              <p className="font-medium">Down payment</p>
+              <p className="text-xs text-muted-foreground">
+                They owe nothing, so what you record here stays on their account as a down payment. It goes into the till or
+                the bank now, and they spend it at the till later (pay with their credit).
+              </p>
+            </div>
+          ) : extra > 0.005 ? (
+            <label className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-sm md:col-span-full">
+              <input
+                type="checkbox"
+                name="keepExtra"
+                value="1"
+                checked={keepExtra}
+                onChange={(event) => setKeepExtra(event.target.checked)}
+                className="mt-0.5 size-4"
+              />
+              <span>
+                <span className="font-medium">
+                  Keep the extra {formatCurrency(extra)} as a down payment
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {formatCurrency(owingNow)} clears what they owe.{" "}
+                  {keepExtra
+                    ? `${formatCurrency(extra)} stays on their account to spend at the till.`
+                    : bankTyped > owingNow
+                      ? "Bank money cannot be handed back as change: tick this, or type less by bank."
+                      : `Not ticked: hand back ${formatCurrency(extra)} cash as change.`}
+                </span>
+              </span>
+            </label>
+          ) : null
+        ) : null}
         <p className="text-xs text-muted-foreground md:col-span-full">
           Type cash, bank, or both. The sale stays Credit sales until the full bill is paid. Check the books counts each channel.
         </p>

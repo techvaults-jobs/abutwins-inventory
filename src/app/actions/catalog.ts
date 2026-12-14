@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache"
 import { Prisma, ProductTracking } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { watDayKey } from "@/lib/lagos-day"
-import { claimImei, drawStock, settle, shiftStock } from "@/lib/concurrency"
+import { claimImei, ConflictError, drawStock, settle, shiftStock } from "@/lib/concurrency"
 import { requireUser } from "@/lib/session"
 import { canReachBranch, OTHER_SHOP, resolveWritableShopId } from "@/lib/branch-scope"
 import { isSuperAdmin } from "@/lib/roles"
@@ -351,6 +351,29 @@ export async function addProductQuantity(formData: FormData) {
   return { success: true }
 }
 
+/**
+ * A stock count can find a phone the IMEI list does not have: the shelf goes
+ * up but no number comes with it, so the till (which sells phones only by
+ * IMEI) refuses it and Home shows the item as an IMEI gap. This records the
+ * numbers of such units without counting them onto the shelf a second time.
+ */
+export async function numberShelfUnits(formData: FormData) {
+  const user = await requireUser()
+  if (!(await can(user.role, "action.intake")) && !(await can(user.role, "action.upload"))) {
+    return { error: "You are not allowed to receive stock. Ask the stock manager." }
+  }
+  const productId = String(formData.get("productId") || "").trim()
+  const product = await prisma.product.findFirst({
+    where: { id: productId, isActive: true },
+    select: { id: true, name: true, tracking: true },
+  })
+  if (!product) return { error: "That item is no longer on the list. Refresh the page." }
+  if (product.tracking === "NONE") return { error: `${product.name} is not counted by IMEI or serial.` }
+  const shop = await resolveWritableShopId(user, String(formData.get("branchId") || ""))
+  if ("error" in shop) return { error: shop.error }
+  return addNumberedUnits({ user, product, branchId: shop.shopId, raw: String(formData.get("codes") || ""), onShelf: true })
+}
+
 /** The most numbers one save on Add one item takes; a bigger delivery goes on Upload stock. */
 const MAX_UNITS_PER_ADD = 200
 
@@ -366,8 +389,13 @@ async function addNumberedUnits(input: {
   product: { id: string; name: string; tracking: ProductTracking }
   branchId: string
   raw: string
+  /**
+   * The units are on the shelf count already (a stock count found them) and
+   * only their numbers are missing: record the numbers, leave the shelf.
+   */
+  onShelf?: boolean
 }) {
-  const { user, product, branchId } = input
+  const { user, product, branchId, onShelf } = input
   const kind = defaultIdentityFor(product.tracking)
   const what = unitIdentityLabel(kind)
   const typed = readUnitCodes(input.raw).map(cleanUnitCode)
@@ -390,16 +418,34 @@ async function addNumberedUnits(input: {
   }
   const fresh = typed.filter((code) => !back.has(code))
   const cameBack = [...new Map([...back.values()].map((unit) => [unit.id, unit])).values()]
-  const note = "Added on Add one item · no supplier bill"
+  const note = onShelf ? "Number recorded for a unit already on the shelf (found on a stock count)" : "Added on Add one item · no supplier bill"
+  const source = onShelf ? "Number for a unit on the shelf" : "Add one item"
 
   try {
     await prisma.$transaction(async (tx) => {
       for (const unit of cameBack) {
         await bookCameBack(tx, unit, {
           data: { productId: product.id, branchId, supplierId: null, purchaseId: null, status: "IN_STOCK", notes: `${CAME_BACK_NOTE} · ${note}` },
-          reference: "Add one item",
+          reference: source,
           userId: user.id,
         })
+      }
+      if (onShelf) {
+        // Never more numbers than the shelf holds units without one: past that
+        // the IMEI list would claim phones the shelf does not have.
+        const [shelf, numbered] = await Promise.all([
+          tx.inventory.findFirst({ where: { productId: product.id, branchId }, select: { quantity: true } }),
+          tx.imeiRecord.count({ where: { productId: product.id, branchId, status: "IN_STOCK" } }),
+        ])
+        const room = (shelf?.quantity ?? 0) - numbered
+        const adding = fresh.length + cameBack.length
+        if (adding > room) {
+          throw new ConflictError(
+            room <= 0
+              ? `Every ${product.name} on this shelf already has its ${what}. Nothing was recorded.`
+              : `The shelf has ${room} ${product.name} without ${what === "IMEI" ? "an IMEI" : `a ${what}`}, and ${adding} numbers were typed. Nothing was recorded.`
+          )
+        }
       }
       if (fresh.length) {
         await tx.imeiRecord.createMany({
@@ -412,12 +458,14 @@ async function addNumberedUnits(input: {
           })),
         })
       }
-      await shiftStock(tx, {
-        productId: product.id,
-        branchId,
-        delta: fresh.length + cameBack.length,
-        move: { kind: "RECEIVED", reference: "Add one item", userId: user.id },
-      })
+      if (!onShelf) {
+        await shiftStock(tx, {
+          productId: product.id,
+          branchId,
+          delta: fresh.length + cameBack.length,
+          move: { kind: "RECEIVED", reference: "Add one item", userId: user.id },
+        })
+      }
       await tx.auditLog.create({
         data: {
           userId: user.id,
@@ -429,7 +477,8 @@ async function addNumberedUnits(input: {
             identity: what,
             units: typed,
             cameBack: cameBack.map((unit) => unit.imei1),
-            source: "Add one item",
+            source,
+            shelfUnchanged: Boolean(onShelf),
             noPurchaseRecorded: true,
           }),
           branchId,
@@ -439,8 +488,16 @@ async function addNumberedUnits(input: {
   } catch (error) {
     return { error: shopError(error, "We could not add these units to the shelf. Nothing was added.") }
   }
-  for (const path of ["/products", "/products/new", "/inventory", "/imei", "/pos", "/reports"]) revalidatePath(path)
+  for (const path of ["/products", "/products/new", "/inventory", "/imei", "/pos", "/reports", "/dashboard"]) revalidatePath(path)
   const count = fresh.length + cameBack.length
+  if (onShelf) {
+    return {
+      success: true,
+      message:
+        `${count} ${product.name} ${count === 1 ? "unit now has its" : "units now have their"} ${what}. The shelf count did not change, and ${count === 1 ? "it" : "they"} can be sold.` +
+        (cameBack.length ? ` ${cameBack.length} had been marked as gone from the shop before; ${cameBack.length === 1 ? "it is" : "they are"} back in stock with ${cameBack.length === 1 ? "its" : "their"} history kept.` : ""),
+    }
+  }
   return {
     success: true,
     message:

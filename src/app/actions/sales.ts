@@ -883,7 +883,11 @@ export async function checkoutSale(input: {
       }
       shelfWantByProduct.set(item.productId, (shelfWantByProduct.get(item.productId) ?? 0) + (item.quantity || 1))
     } else if (product._count.imeiRecords > 0) {
-      return { error: `${product.name} must be sold with an IMEI from this shop.` }
+      // Most often a stock count found one: the shelf went up with no IMEI,
+      // so there is nothing to scan. Say how to put it right.
+      return {
+        error: `${product.name} is sold by IMEI: scan or pick its IMEI. If the shelf has one with no IMEI on the system (found on a stock count), record its IMEI first on Home, under IMEI vs shop count.`,
+      }
     } else {
       wantByProduct.set(item.productId, (wantByProduct.get(item.productId) ?? 0) + item.quantity)
       shelfWantByProduct.set(item.productId, (shelfWantByProduct.get(item.productId) ?? 0) + item.quantity)
@@ -1442,6 +1446,9 @@ export async function collectPayment(formData: FormData) {
   const bankPart = Math.max(0, Number(formData.get("bankAmount") || 0) || 0)
   const legacyAmount = Number(formData.get("amount") || 0)
   const legacyMethod = shopPayChannel(String(formData.get("method") || "TRANSFER"))
+  // A down payment: money past what they owe (or with nothing owed) kept on
+  // their account as credit to spend at the till, instead of change.
+  const keepExtra = formData.get("keepExtra") === "1"
 
   const tenders: Array<{ method: "CASH" | "TRANSFER"; amount: number }> = []
   if (cashPart > 0 || bankPart > 0) {
@@ -1451,7 +1458,7 @@ export async function collectPayment(formData: FormData) {
     tenders.push({ method: legacyMethod, amount: legacyAmount })
   }
 
-  const amount = tenders.reduce((sum, row) => sum + row.amount, 0)
+  const amount = money(tenders.reduce((sum, row) => sum + row.amount, 0))
   if (!customerId || amount <= 0) return { error: "Type how much was paid in cash, bank, or both." }
 
   const wantsBank = tenders.some((row) => row.method === "TRANSFER")
@@ -1481,7 +1488,9 @@ export async function collectPayment(formData: FormData) {
       if (!customer) throw new ConflictError("We could not find that customer.")
       if (!seesAllShops && user.branchId !== customer.branchId) throw new ConflictError(OTHER_SHOP)
       const owing = money(customer.currentBalance)
-      if (owing <= 0) throw new ConflictError("This customer does not owe us anything.")
+      if (owing <= 0 && !keepExtra) {
+        throw new ConflictError("This customer does not owe us anything. Tick Keep it as a down payment to take money in advance.")
+      }
 
       let bankAccountId: string | null = null
       if (wantsBank) {
@@ -1497,12 +1506,16 @@ export async function collectPayment(formData: FormData) {
       // is owed used to be cut down without a word: the bank statement showed
       // all of it and the books only the debt.
       const bankIn = tenders.filter((row) => row.method === "TRANSFER").reduce((sum, row) => sum + row.amount, 0)
-      if (bankIn > owing + 0.005) {
+      if (!keepExtra && bankIn > owing + 0.005) {
         throw new ConflictError(
-          `${customer.name} owes ${formatCurrency(owing)}. ${formatCurrency(bankIn)} by bank is more than that, and bank money cannot be handed back as change. Record ${formatCurrency(owing)} by bank here and pay the rest back to them by bank.`
+          `${customer.name} owes ${formatCurrency(owing)}. ${formatCurrency(bankIn)} by bank is more than that, and bank money cannot be handed back as change. Tick Keep it as a down payment, or record ${formatCurrency(owing)} by bank here and pay the rest back to them by bank.`
         )
       }
-      const collected = Math.min(amount, owing)
+      // With a down payment all of it is taken; otherwise only what is owed,
+      // and cash past that is change.
+      const toDebt = Math.max(0, Math.min(amount, owing))
+      const collected = keepExtra ? amount : toDebt
+      const advance = money(collected - toDebt)
       // Scale tenders down if they typed more than still owed.
       let leftToTake = collected
       const applied: Array<{ method: "CASH" | "TRANSFER"; amount: number }> = []
@@ -1519,7 +1532,10 @@ export async function collectPayment(formData: FormData) {
 
       const after = await shiftCustomerBalance(tx, customerId, -collected)
       const next = money(after.currentBalance)
-      if (next < -0.005) {
+      // Lower than this, someone else took money from them while this was
+      // typed. A down payment may go below nought, from where it started.
+      const floor = keepExtra ? money(owing - collected) : 0
+      if (next < floor - 0.005) {
         throw new ConflictError(
           `${customer.name} was collected from while you were typing. Open their page again to see what is still owed.`
         )
@@ -1532,7 +1548,12 @@ export async function collectPayment(formData: FormData) {
           amount: (-collected).toFixed(2),
           balance: next.toFixed(2),
           reference: payRef,
-          description: "Money collected on the customer account. Nothing on the invoice was changed",
+          description:
+            advance > 0.005
+              ? toDebt > 0.005
+                ? `Money collected on the customer account: ${formatCurrency(toDebt)} cleared what they owed, ${formatCurrency(advance)} kept as a down payment to spend at the till`
+                : `Down payment of ${formatCurrency(advance)} kept on their account to spend at the till`
+              : "Money collected on the customer account. Nothing on the invoice was changed",
         },
       })
       // Peel cash then bank across open invoices so each payment line keeps its channel.
@@ -1623,11 +1644,11 @@ export async function collectPayment(formData: FormData) {
           action: "CREATE",
           entityType: "LedgerEntry",
           entityId: payRef,
-          newValue: JSON.stringify({ customerId, collected, tenders: applied, bankAccountId }),
+          newValue: JSON.stringify({ customerId, collected, advance, tenders: applied, bankAccountId }),
           branchId: customer.branchId,
         },
       })
-      return { collected }
+      return { collected, advance }
     })
   )
 
@@ -1638,12 +1659,17 @@ export async function collectPayment(formData: FormData) {
   revalidatePath("/finance")
   revalidatePath("/sales")
   revalidatePath("/dashboard")
-  return { success: true, message: takenMessage(posted.data.collected, amount) }
+  return { success: true, message: takenMessage(posted.data.collected, amount, posted.data.advance) }
 }
 
 /** What the cashier is told: what was recorded, and any cash to hand back. */
-function takenMessage(collected: number, typed: number) {
+function takenMessage(collected: number, typed: number, advance = 0) {
   const change = money(typed - collected)
+  if (advance > 0.005) {
+    return collected - advance > 0.005
+      ? `${formatCurrency(collected)} recorded: ${formatCurrency(collected - advance)} cleared what they owed, ${formatCurrency(advance)} kept as a down payment.`
+      : `${formatCurrency(advance)} down payment kept on their account. They can spend it at the till.`
+  }
   return change > 0.005
     ? `${formatCurrency(collected)} recorded, all that was owed. Hand back ${formatCurrency(change)} change.`
     : `${formatCurrency(collected)} recorded.`

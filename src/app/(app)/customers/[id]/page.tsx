@@ -109,7 +109,7 @@ export default async function CustomerDetailPage({
     }
     const tags: Record<string, { tag: string; tone: string }> = {
       SALE: { tag: entry.reference?.startsWith("RTN-") ? "Owed on a return" : "Bought on credit", tone: "text-warning" },
-      PAYMENT: { tag: "Paid us", tone: "text-success" },
+      PAYMENT: { tag: entry.description?.startsWith("Down payment") ? "Down payment" : "Paid us", tone: "text-success" },
       REFUND: { tag: "Refund paid out", tone: "text-danger" },
       ADJUSTMENT: { tag: entry.reference?.startsWith("RTN-") ? "Returned" : "Adjustment", tone: "text-success" },
       CREDIT_NOTE: { tag: "Credit note", tone: "text-info" },
@@ -172,10 +172,10 @@ export default async function CustomerDetailPage({
         </div>
         <div className="space-y-4 self-start md:col-span-2">
           <div className="surface-card p-5">
-            <h3 className="mb-3 font-semibold">Collect money</h3>
+            <h3 className="mb-3 font-semibold">{money(customer.currentBalance) > 0.005 ? "Collect money" : "Take a down payment"}</h3>
             <ActionForm action={collectPayment} submit="Record payment" className="grid gap-3 md:grid-cols-1 md:items-end">
               <input type="hidden" name="customerId" value={customer.id} />
-              <CollectMoneyFields banks={banks} allowSplit />
+              <CollectMoneyFields banks={banks} allowSplit downPayment={{ owing: money(customer.currentBalance) }} />
             </ActionForm>
           </div>
           <ContraPanel
@@ -330,9 +330,11 @@ function AccountSummaryCard({
   // credit gone missing.
   const given = -Math.min(0, summary.creditNotes)
   const left = Math.max(0, -end)
-  const againstDebt = money(given - summary.creditUsed - left)
+  const againstDebt = money(given + summary.paidAhead + summary.openingCredit - summary.creditUsed - left)
   const credit: Array<{ label: string; value: string; total?: boolean }> = [
-    { label: "Given (returns and swaps)", value: formatCurrency(given) },
+    { label: "Credit notes given (returns and swaps)", value: formatCurrency(given) },
+    ...(summary.paidAhead > 0.005 ? [{ label: "Paid ahead (down payments, money over what they owed)", value: formatCurrency(summary.paidAhead) }] : []),
+    ...(summary.openingCredit > 0.005 ? [{ label: "Owed to them before this software", value: formatCurrency(summary.openingCredit) }] : []),
     { label: "Spent at the till on purchases", value: `−${formatCurrency(summary.creditUsed)}` },
     ...(start === null && againstDebt > 0.005 ? [{ label: "Paid off invoices they still owed on", value: `−${formatCurrency(againstDebt)}` }] : []),
     ...(start === null ? [{ label: "Left to spend", value: formatCurrency(left), total: true }] : []),
@@ -369,7 +371,7 @@ function AccountSummaryCard({
         </dl>
         <div className="space-y-3 text-sm">
           <div className="rounded-lg bg-muted/40 p-3">
-            <p className="mb-2 font-medium">Credit notes</p>
+            <p className="mb-2 font-medium">Their credit</p>
             <dl className="space-y-1">
               {credit.map((row) => (
                 <div key={row.label} className={cn("flex justify-between gap-3", row.total && "border-t border-border/60 pt-1 font-medium")}>

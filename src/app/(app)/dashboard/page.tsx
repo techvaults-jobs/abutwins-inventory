@@ -36,6 +36,7 @@ import { getAppSettings, lowStockLimit } from "@/lib/settings"
 import { InstallAppBanner } from "@/components/install-app"
 import { UpdatedStamp } from "@/components/updated-stamp"
 import { HomeShortcuts } from "./home-shortcuts"
+import { RecordShelfImeis } from "./record-shelf-imeis"
 import { formatCurrency, money } from "@/lib/utils"
 
 /** The jobs people open the app to do, in the order a shop reaches for them. */
@@ -123,7 +124,10 @@ function greeting() {
 
 export default async function DashboardPage() {
   const [data, settings] = await Promise.all([getDashboardData(), getAppSettings()])
-  const allowed = new Set(hrefsForKeys(await getAllowedKeys(data.user.role)))
+  const keys = await getAllowedKeys(data.user.role)
+  const allowed = new Set(hrefsForKeys(keys))
+  // Who receives stock may record the IMEIs a stock count found without one.
+  const numbersUnits = keys.has("action.intake") || keys.has("action.upload")
   const actions = QUICK_ACTIONS.filter((action) => allowed.has(action.href)).slice(0, 6)
   const firstName = (data.user.name ?? "").split(/\s+/)[0]
   const gaps = data.imeiCheck.filter((row) => row.delta !== 0)
@@ -420,16 +424,32 @@ export default async function DashboardPage() {
         {gaps.length ? (
           <ul className="divide-y divide-border border-t border-border">
             {gaps.map((row) => (
-              <li key={row.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-5 py-3 text-sm">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{row.product}</p>
                   <p className="text-xs tabular-nums text-muted-foreground">
                     {row.shop} · shelf {row.shopQty} · IMEIs {row.imeis}
                   </p>
+                  {row.delta < 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      The shelf holds {Math.abs(row.delta) === 1 ? "a unit" : "units"} with no IMEI on the system, so the till cannot sell{" "}
+                      {Math.abs(row.delta) === 1 ? "it" : "them"}.
+                    </p>
+                  ) : null}
                 </div>
                 <Badge variant="danger">
                   {row.delta > 0 ? `${row.delta} extra IMEI${row.delta === 1 ? "" : "s"}` : `${Math.abs(row.delta)} missing`}
                 </Badge>
+                {row.delta < 0 && numbersUnits ? (
+                  <div className="basis-full">
+                    <RecordShelfImeis
+                      productId={row.id.split(":")[0]}
+                      branchId={row.id.split(":")[1]}
+                      product={row.product}
+                      missing={Math.abs(row.delta)}
+                    />
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
