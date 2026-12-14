@@ -20,6 +20,7 @@ import { ContraPanel } from "./contra-panel"
 import { getContraSetup } from "@/app/actions/contra"
 import { PeriodPicker } from "@/components/period-picker"
 import { linkPeriod } from "@/lib/lagos-day"
+import { summariseAccount, type AccountSummary } from "@/lib/customer-statement"
 
 export default async function CustomerDetailPage({
   params,
@@ -32,19 +33,27 @@ export default async function CustomerDetailPage({
   const period = linkPeriod(await searchParams)
   const [found, opening, contra] = await Promise.all([getCustomer(id), getCustomerOpening(id), getContraSetup(id)])
   if (!found || !opening) notFound()
-  // A statement for a period: every line and invoice dated in it (not only the
-  // latest few), with the balance brought forward and carried at the end.
+  // A statement: every line and invoice in the period, or since the account
+  // opened for All time. All time used to show only the latest 30 lines and
+  // 20 invoices, so a busy week of returns pushed months of history off the
+  // page and a buyer's account could not be followed from the start.
   const window = period.window
-  const [periodEntries, periodSales, broughtForward] = window
-    ? await Promise.all([
-        prisma.ledgerEntry.findMany({ where: { customerId: id, createdAt: { gte: window.start, lt: window.end } }, orderBy: { createdAt: "desc" } }),
-        prisma.sale.findMany({ where: { customerId: id, saleDate: { gte: window.start, lt: window.end } }, orderBy: { saleDate: "desc" } }),
-        prisma.ledgerEntry.findFirst({ where: { customerId: id, createdAt: { lt: window.start } }, orderBy: { createdAt: "desc" }, select: { balance: true } }),
-      ])
-    : [null, null, null]
-  const customer = window ? { ...found, ledgerEntries: periodEntries!, sales: periodSales! } : found
+  const [allEntries, allSales, broughtForward] = await Promise.all([
+    prisma.ledgerEntry.findMany({
+      where: { customerId: id, ...(window ? { createdAt: { gte: window.start, lt: window.end } } : {}) },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    }),
+    prisma.sale.findMany({
+      where: { customerId: id, ...(window ? { saleDate: { gte: window.start, lt: window.end } } : {}) },
+      orderBy: { saleDate: "desc" },
+    }),
+    window
+      ? prisma.ledgerEntry.findFirst({ where: { customerId: id, createdAt: { lt: window.start } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { balance: true } })
+      : null,
+  ])
+  const customer = { ...found, ledgerEntries: allEntries, sales: allSales }
   const openingOfPeriod = money(broughtForward?.balance)
-  const closingOfPeriod = window ? (periodEntries!.length ? money(periodEntries![0].balance) : openingOfPeriod) : money(found.currentBalance)
+  const closingOfPeriod = window ? (allEntries.length ? money(allEntries[0].balance) : openingOfPeriod) : money(found.currentBalance)
   const me = await requireUser()
   const mayChangeLimit = isShopOwner(me.role) || (await canApprove(me.role))
   // Only someone added by mistake, with nothing on record, can be removed.
@@ -79,6 +88,13 @@ export default async function CustomerDetailPage({
       })
     ).map((row) => row.reference)
   )
+  const summary = summariseAccount({
+    lines: customer.ledgerEntries,
+    start: window ? openingOfPeriod : 0,
+    end: closingOfPeriod,
+    paidBack,
+    sales: customer.sales,
+  })
   const lineLabel = (entry: { type: string; reference: string | null; description: string | null }) => {
     if (entry.type === "REFUND" && entry.reference?.startsWith("RTN-") && !paidBack.has(entry.reference)) {
       return { tag: "Returned · debt cleared", tone: "text-success", note: "No money was paid out on this return." }
@@ -174,9 +190,10 @@ export default async function CustomerDetailPage({
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between print:hidden">
         <PeriodPicker range={period.range} from={period.from} date={period.date} allowAll />
         <p className="text-xs text-muted-foreground">
-          {window ? `Statement for ${period.label}` : "The latest 30 money lines and 20 purchases. Pick a period for a full statement."}
+          {window ? `Statement for ${period.label}` : "Every money line and purchase since the account opened. Pick a period to narrow it."}
         </p>
       </div>
+      <AccountSummaryCard summary={summary} start={window ? openingOfPeriod : null} end={closingOfPeriod} name={customer.name} />
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="surface-card p-5">
           <h3 className="mb-4 font-semibold">Money history</h3>
@@ -274,6 +291,89 @@ export default async function CustomerDetailPage({
           </div>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * Where the balance came from, by kind of line, adding up to the balance. For
+ * a buyer who disputes what we owe them: every payment, return and credit
+ * note since the account opened (or in the period), in one place.
+ */
+function AccountSummaryCard({
+  summary,
+  start,
+  end,
+  name,
+}: {
+  summary: AccountSummary
+  /** Brought forward for a period; null for All time (from nought). */
+  start: number | null
+  end: number
+  name: string
+}) {
+  const rows: Array<{ label: string; value: number; hint?: string }> = [
+    ...(start !== null ? [{ label: "Brought forward", value: start }] : []),
+    { label: "Opening balance (before this software)", value: summary.opening },
+    { label: "Goods bought", value: summary.bought },
+    { label: "Money paid to us", value: summary.paid },
+    { label: "Contra (paid with what we owed them)", value: summary.contra },
+    { label: "Returns that cleared what they owed", value: summary.returns },
+    { label: "Credit notes given", value: summary.creditNotes, hint: "Returns and swaps kept on their account as credit" },
+    { label: "Discounts", value: summary.discounts },
+    { label: "Corrections (cancelled sales, undone payments, moved invoices)", value: summary.other },
+  ].filter((row) => Math.abs(row.value) > 0.005 || row.label === "Goods bought" || row.label === "Money paid to us")
+
+  return (
+    <div className="surface-card p-5">
+      <h3 className="font-semibold">{start === null ? "The account from the start" : "The account in this period"}</h3>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Each line below adds to or takes off what {name} owes. A minus brings it down. Together they make the balance.
+      </p>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <dl className="space-y-2 text-sm">
+          {rows.map((row) => (
+            <div key={row.label} className="flex justify-between gap-3 border-b border-border/60 pb-1.5">
+              <dt>
+                {row.label}
+                {row.hint ? <span className="block text-xs text-muted-foreground">{row.hint}</span> : null}
+              </dt>
+              <dd className="shrink-0 tabular-nums">{formatSignedBalance(row.value)}</dd>
+            </div>
+          ))}
+          {Math.abs(summary.gap) > 0.005 ? (
+            <div className="flex justify-between gap-3 rounded-md bg-warning/10 px-2 py-1.5 text-warning">
+              <dt>Not explained by the lines above. Ask the main admin to check this account.</dt>
+              <dd className="shrink-0 tabular-nums">{formatSignedBalance(summary.gap)}</dd>
+            </div>
+          ) : null}
+          <div className="flex justify-between gap-3 pt-1 font-semibold">
+            <dt>{start === null ? "Balance now" : "At the end of the period"}</dt>
+            <dd className="tabular-nums">{formatSignedBalance(end)}</dd>
+          </div>
+          <p className="text-xs text-muted-foreground">{balanceMeaning(end)}</p>
+        </dl>
+        <div className="space-y-3 text-sm">
+          <div className="rounded-lg bg-muted/40 p-3">
+            <p className="font-medium">Credit notes</p>
+            <p className="text-muted-foreground">
+              Given {formatCurrency(-Math.min(0, summary.creditNotes))} · spent on purchases {formatCurrency(summary.creditUsed)}
+              {start === null ? ` · left to spend ${formatCurrency(Math.max(0, -end))}` : ""}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              What was spent is inside Goods bought: those purchases were paid from their credit, not with money.
+            </p>
+          </div>
+          {summary.refunded > 0.005 ? (
+            <div className="rounded-lg bg-muted/40 p-3">
+              <p className="font-medium">Refunded in money {formatCurrency(summary.refunded)}</p>
+              <p className="text-xs text-muted-foreground">
+                Cash or bank handed back on returns. It gives back what they paid, so it does not change what they owe.
+              </p>
+            </div>
+          ) : null}
+        </div>
+      </div>
     </div>
   )
 }
