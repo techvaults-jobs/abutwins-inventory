@@ -733,7 +733,9 @@ export async function checkoutSale(input: {
   const products = await prisma.product.findMany({
     where: { id: { in: input.items.map((item) => item.productId) } },
     include: {
-      _count: { select: { imeiRecords: true } },
+      // Units with a number on this shop's shelf: while there are any, the
+      // sale must say which one went.
+      _count: { select: { imeiRecords: { where: { branchId: saleShopId, status: "IN_STOCK" } } } },
       // The reseller markup lives on the category, and the floor needs it.
       category: { select: { resellerMarkup: true } },
     },
@@ -882,9 +884,13 @@ export async function checkoutSale(input: {
         }
       }
       shelfWantByProduct.set(item.productId, (shelfWantByProduct.get(item.productId) ?? 0) + (item.quantity || 1))
-    } else if (product._count.imeiRecords > 0) {
-      // Most often a stock count found one: the shelf went up with no IMEI,
-      // so there is nothing to scan. Say how to put it right.
+    } else if (product.tracking !== "NONE" || product._count.imeiRecords > 0) {
+      // A phone is sold by its number, and so is a piece item while this shop
+      // holds units of it with a number. It used to be refused whenever any
+      // unit of it had ever had an IMEI, even one sold long ago: a piece item
+      // a stock count found could then never be sold.
+      // A numbered item with nothing to scan is most often a stock count find:
+      // the shelf went up with no IMEI. Say how to put it right.
       return {
         error: `${product.name} is sold by IMEI: scan or pick its IMEI. If the shelf has one with no IMEI on the system (found on a stock count), record its IMEI first on Home, under IMEI vs shop count.`,
       }
