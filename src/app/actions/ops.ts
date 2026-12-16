@@ -26,7 +26,7 @@ import { warrantyState } from "@/lib/warranty"
 import { statusLabel } from "@/lib/status"
 import { cell, readTableFile } from "@/lib/table-file"
 import { bucketImeiStatus, buildBillTrace, type SupplierBillTrace } from "@/lib/supplier-trace"
-import { earlierReturnMoney, overLimit, refundSplit, returnedSoFar, returnQtyOf, returnValueLimit, saleReturnRoom } from "@/lib/return-limits"
+import { earlierReturnMoney, imeiReturnLimits, overLimit, refundSplit, returnedSoFar, returnQtyOf, returnValueLimit, saleReturnRoom } from "@/lib/return-limits"
 import { watBounds, watDayKey } from "@/lib/lagos-day"
 import { getAppSettings } from "@/lib/settings"
 import { healOpeningStockBills } from "@/lib/opening-stock-money"
@@ -35,7 +35,7 @@ import { isSupplierReturnableStatus, supplierReturnMoneyPlan } from "@/lib/vendo
 import { backfillSupplierReturnLines, recordSupplierReturnLine } from "@/lib/supplier-returns"
 import { assertCashAvailable } from "@/lib/shop-cash"
 import { resolveSupplierPayChannel } from "@/lib/supplier-pay"
-import { shopPayChannel } from "@/lib/sale-money"
+import { lineValueAfterOrderDiscount, shopPayChannel } from "@/lib/sale-money"
 import { parseShopCondition, shopConditionLabel } from "@/lib/conditions"
 import { normalizeStorage } from "@/lib/item-specs"
 import { makeOpeningSku } from "@/lib/opening-stock"
@@ -1362,7 +1362,7 @@ const RETURNABLE_UNIT: Prisma.ImeiRecordWhereInput = {
 export async function getSoldImeis() {
   const user = await requireUser()
   const branchId = await scopedBranchId(user.role, user.branchId)
-  return prisma.imeiRecord.findMany({
+  const rows = await prisma.imeiRecord.findMany({
     where: { ...RETURNABLE_UNIT, ...(branchId ? { branchId } : {}) },
     include: {
       product: true,
@@ -1373,6 +1373,8 @@ export async function getSoldImeis() {
     orderBy: { updatedAt: "desc" },
     take: 300,
   })
+  const limits = await imeiReturnLimits(prisma, rows)
+  return rows.map((row) => ({ ...row, returnLimit: limits.get(row.id) ?? 0 }))
 }
 
 /** Find one sold phone by IMEI or serial when it is not in the recent list. */
@@ -1405,7 +1407,8 @@ export async function findSoldImei(code: string) {
         "That IMEI is not a sold phone with a buyer name in this shop. Attach the buyer on the invoice first, or check the shop.",
     }
   }
-  return { sold: row }
+  const limits = await imeiReturnLimits(prisma, [row])
+  return { sold: { ...row, returnLimit: limits.get(row.id) ?? 0 } }
 }
 
 /**
@@ -1805,19 +1808,8 @@ export async function createReturn(formData: FormData) {
     if (!cover.active) return { error: cover.label + ". Pick another return reason. Do not change the old sale." }
   }
 
-  const line = imei.sale?.items.find((item) => item.imeiId === imei.id)
-  // The most this phone's return can be worth: what it sold for on its
-  // invoice, less what earlier returns already took from that invoice. A
-  // phone with no sale line on record (old data) is held to its price.
-  const soldFor =
-    imei.sale && line
-      ? returnValueLimit({
-          sale: imei.sale,
-          line: { totalPrice: line.totalPrice, quantity: 1 },
-          quantity: 1,
-          already: { saleValue: (await returnedSoFar(prisma, { saleId: imei.sale.id })).saleValue, lineValue: 0 },
-        }).limit
-      : money(imei.product.sellingPrice)
+  // The most this phone's return can be worth: the same figure the form suggests.
+  const soldFor = (await imeiReturnLimits(prisma, [imei])).get(imei.id) ?? 0
   // With no invoice there is nothing to undo, so a phone put back on the
   // shelf is worth nothing to the customer.
   const returnValue = restock && !imei.sale ? 0 : returnRaw !== null && String(returnRaw).trim() !== "" ? Number(returnRaw) : soldFor
@@ -1829,11 +1821,7 @@ export async function createReturn(formData: FormData) {
     if (refused) return { error: refused }
   }
   if (overLimit(returnValue, soldFor)) {
-    return {
-      error: `The return value cannot be more than ${formatCurrency(soldFor)}, what ${imei.product.name} sold for${
-        imei.sale ? ` on ${imei.sale.invoiceNumber}` : ""
-      } (less anything already returned on that invoice). It can be less, never more.`,
-    }
+    return { error: `${returnLimitWhy(imei, soldFor)} Type ${formatCurrency(soldFor)} or less.` }
   }
 
   let replacementImeiId: string | null = null
@@ -4752,4 +4740,33 @@ export async function undoSupplierSendBack(formData: FormData) {
   revalidatePath("/suppliers")
   revalidatePath("/purchases/returns-history")
   return { success: true }
+}
+
+/**
+ * Why a phone's return is held to its limit, in figures the shop can check
+ * on the invoice: the sale line, its share of a discount given on the
+ * invoice, and what earlier returns already took. "What it sold for" alone
+ * read as wrong when the card beside it showed a higher sale line.
+ */
+function returnLimitWhy(
+  imei: {
+    id: string
+    product: { name: string }
+    sale: { invoiceNumber: string; subtotal: unknown; discount: unknown; totalAmount: unknown; items: Array<{ imeiId: string | null; totalPrice: unknown }> } | null
+  },
+  limit: number
+) {
+  const sale = imei.sale
+  const line = sale?.items.find((item) => item.imeiId === imei.id)
+  if (!sale || !line) return `The most ${imei.product.name} can be returned for is ${formatCurrency(limit)}, its price on the list.`
+  const linePrice = money(line.totalPrice)
+  const afterDiscount = money(lineValueAfterOrderDiscount(line.totalPrice, sale))
+  const parts = [`it sold for ${formatCurrency(linePrice)} on ${sale.invoiceNumber}`]
+  if (linePrice - afterDiscount > 0.005) {
+    parts.push(`less ${formatCurrency(linePrice - afterDiscount)}, its share of the ${formatCurrency(money(sale.discount))} discount given on that invoice`)
+  }
+  if (afterDiscount - limit > 0.005) {
+    parts.push(`and earlier returns on that invoice leave only ${formatCurrency(limit)} of it to give back`)
+  }
+  return `The most ${imei.product.name} can be returned for is ${formatCurrency(limit)}: ${parts.join(", ")}.`
 }

@@ -59,6 +59,7 @@ export default async function LogReturnPage() {
               }
             : null,
           branch: { code: row.branch.code },
+          returnLimit: row.returnLimit,
         }))}
         stock={stock.map((row) => ({
           id: row.id,

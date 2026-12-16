@@ -70,6 +70,57 @@ export function returnValueLimit(args: {
   return { unitSold, lineSold, limit: money(Math.max(0, Math.min(forThesePieces, lineLeft, saleLeft))) }
 }
 
+type SoldUnit = {
+  id: string
+  product: { sellingPrice: unknown }
+  sale: {
+    id: string
+    subtotal: unknown
+    discount: unknown
+    totalAmount: unknown
+    items: Array<{ imeiId: string | null; totalPrice: unknown }>
+  } | null
+}
+
+/**
+ * The most each sold phone's return may be worth: what it sold for on its
+ * invoice (the order discount shared out), less what earlier returns already
+ * took from that invoice. A phone with no sale line on record (old data) is
+ * held to its price. The return form suggests this figure and saving checks
+ * it, so the two always agree: the form used to suggest the line before the
+ * discount, and saving then refused it.
+ */
+export async function imeiReturnLimits(db: Db, units: SoldUnit[]) {
+  const saleIds = [...new Set(units.flatMap((unit) => (unit.sale ? [unit.sale.id] : [])))]
+  const rows = saleIds.length
+    ? await db.stockReturn.findMany({
+        where: { saleId: { in: saleIds }, status: { not: "REJECTED" } },
+        select: { saleId: true, returnValue: true, refundAmount: true },
+      })
+    : []
+  const taken = new Map<string, number>()
+  for (const row of rows) {
+    if (!row.saleId) continue
+    taken.set(row.saleId, (taken.get(row.saleId) ?? 0) + (money(row.returnValue) || money(row.refundAmount)))
+  }
+  const limits = new Map<string, number>()
+  for (const unit of units) {
+    const line = unit.sale?.items.find((item) => item.imeiId === unit.id)
+    limits.set(
+      unit.id,
+      unit.sale && line
+        ? returnValueLimit({
+            sale: unit.sale,
+            line: { totalPrice: line.totalPrice, quantity: 1 },
+            quantity: 1,
+            already: { saleValue: taken.get(unit.sale.id) ?? 0, lineValue: 0 },
+          }).limit
+        : money(unit.product.sellingPrice)
+    )
+  }
+  return limits
+}
+
 /** True when a typed value is over the limit by more than rounding. */
 export function overLimit(value: number, limit: number) {
   return value - limit > EPSILON

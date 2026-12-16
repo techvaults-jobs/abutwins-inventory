@@ -36,6 +36,9 @@ async function main() {
       id: true,
       invoiceNumber: true,
       saleDate: true,
+      subtotal: true,
+      discount: true,
+      discountReason: true,
       totalAmount: true,
       paidAmount: true,
       creditNoteUsed: true,
@@ -97,7 +100,7 @@ async function main() {
     const back = rs.reduce((t, r) => t + n(r.returnValue), 0)
     const flag = back > n(x.totalAmount) + 0.005 ? "  <<< RETURNED MORE THAN SOLD" : ""
     console.log(
-      `  ${x.saleDate.toISOString().slice(0, 10)} ${x.invoiceNumber} ${x.status} ${x.paymentMethod} total ${fmt(n(x.totalAmount))} paid ${fmt(n(x.paidAmount))} creditUsed ${fmt(n(x.creditNoteUsed))} items ${x._count.items} returns ${rs.length} (${fmt(back)})${flag}`
+      `  ${x.saleDate.toISOString().slice(0, 10)} ${x.invoiceNumber} ${x.status} ${x.paymentMethod} subtotal ${fmt(n(x.subtotal))} discount ${fmt(n(x.discount))}${x.discountReason ? ` (${x.discountReason.replace(/\s+/g, " ").slice(0, 60)})` : ""} total ${fmt(n(x.totalAmount))} paid ${fmt(n(x.paidAmount))} creditUsed ${fmt(n(x.creditNoteUsed))} items ${x._count.items} returns ${rs.length} (${fmt(back)})${flag}`
     )
   }
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Package, Smartphone, Search, ReceiptText, Info, AlertCircle, ScanLine, X } from "lucide-react"
 import { toast } from "sonner"
 import { createReturn, findReplacementUnit, findSoldImei, findSaleByInvoice } from "@/app/actions/ops"
@@ -31,6 +31,8 @@ type Sold = {
     items: Array<{ imeiId: string | null; totalPrice: number }>
   } | null
   branch: { code: string }
+  /** The most its return may be worth (sold price after the invoice discount, less earlier returns). */
+  returnLimit: number
 }
 
 type SaleLineItem = {
@@ -137,6 +139,7 @@ function mapFoundSold(row: {
     items: Array<{ imeiId: string | null; totalPrice: unknown }>
   } | null
   branch: { code: string }
+  returnLimit: number
 }): Sold {
   return {
     id: row.id,
@@ -160,6 +163,7 @@ function mapFoundSold(row: {
         }
       : null,
     branch: { code: row.branch.code },
+    returnLimit: row.returnLimit,
   }
 }
 
@@ -705,15 +709,33 @@ function ImeiReturnForm({
   const [imei1, setImei1] = useState(sold[0]?.imei1 ?? "")
   const selected = useMemo(() => soldList.find((r) => r.imei1 === imei1), [soldList, imei1])
   const line = selected?.sale?.items.find((item) => item.imeiId === selected.id)
-  const suggestedReturn = money(line?.totalPrice) || money(selected?.product.sellingPrice)
+  const linePrice = money(line?.totalPrice) || money(selected?.product.sellingPrice)
+  // The list's limits are worked out when the page opens. A return on the same
+  // invoice, or a discount given on it, since then lowers the limit, and the
+  // box still offered the old figure: saving was refused with a higher sale
+  // line on screen. Ask again for the phone picked.
+  const [freshLimit, setFreshLimit] = useState<Record<string, number>>({})
+  const suggestedReturn = freshLimit[imei1] ?? selected?.returnLimit ?? 0
+  useEffect(() => {
+    if (!imei1) return
+    let live = true
+    findSoldImei(imei1).then((result) => {
+      if (!live || !("sold" in result) || !result.sold) return
+      const limit = result.sold.returnLimit
+      setFreshLimit((now) => ({ ...now, [imei1]: limit }))
+      // Only move a figure nobody typed: the old suggestion or an empty box.
+      setReturnValue((typed) => (typed === "" || Number(typed) > limit ? String(limit) : typed))
+    })
+    return () => {
+      live = false
+    }
+  }, [imei1])
   const warranty = selected?.sale ? warrantyState(selected.sale.saleDate, selected.product.warrantyDays) : null
 
   function pickSold(next: string, list: Sold[] = soldList) {
     setImei1(next)
     const hit = list.find((r) => r.imei1 === next)
-    const nextLine = hit?.sale?.items.find((item) => item.imeiId === hit.id)
-    const nextValue = money(nextLine?.totalPrice) || money(hit?.product.sellingPrice)
-    setReturnValue(nextValue ? String(nextValue) : "")
+    setReturnValue(hit?.returnLimit ? String(hit.returnLimit) : "")
   }
 
   async function lookupSold() {
@@ -814,8 +836,14 @@ function ImeiReturnForm({
             </p>
           )}
           <p className="text-xs font-medium pt-0.5">
-            Original sale line: {formatCurrency(suggestedReturn)}
+            Original sale line: {formatCurrency(linePrice)}
           </p>
+          {suggestedReturn < linePrice ? (
+            <p className="text-xs text-muted-foreground">
+              Most it can be returned for: {formatCurrency(suggestedReturn)} (after the invoice discount and
+              anything already returned on it)
+            </p>
+          ) : null}
         </div>
       ) : (
         <p className="flex items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-sm text-muted-foreground">
