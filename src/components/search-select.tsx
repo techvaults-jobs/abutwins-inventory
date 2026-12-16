@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import { ChevronDown, Search, X } from "lucide-react"
+import { Check, ChevronDown, Loader2, Search, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
@@ -29,6 +29,8 @@ export function SearchSelect({
   emptyText = "Nothing matches. Check the spelling or type less.",
   ariaLabel,
   className,
+  onSearchAll,
+  searchAllLabel = "Search everything for",
 }: {
   options: SearchOption[]
   value: string
@@ -39,6 +41,12 @@ export function SearchSelect({
   emptyText?: string
   ariaLabel?: string
   className?: string
+  /**
+   * The list holds only the recent rows. When nothing in it matches what was
+   * typed, offer to look further (Enter does the same). Resolves when done.
+   */
+  onSearchAll?: (query: string) => Promise<void> | void
+  searchAllLabel?: string
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -46,6 +54,7 @@ export function SearchSelect({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
+  const [searching, setSearching] = useState(false)
   const selected = options.find((option) => option.value === value)
 
   useEffect(() => {
@@ -81,6 +90,19 @@ export function SearchSelect({
     onChange(option.value)
     setQuery("")
     setOpen(false)
+  }
+
+  async function searchAll() {
+    const typed = query.trim()
+    if (!onSearchAll || !typed || searching) return
+    setSearching(true)
+    try {
+      await onSearchAll(typed)
+      setQuery("")
+      setOpen(false)
+    } finally {
+      setSearching(false)
+    }
   }
 
   function openList() {
@@ -122,6 +144,7 @@ export function SearchSelect({
               // Enter picks; it never submits the form behind.
               event.preventDefault()
               if (open && shown[active]) pick(shown[active])
+              else if (!shown.length) void searchAll()
             } else if (event.key === "Escape") {
               setOpen(false)
               setQuery("")
@@ -168,7 +191,7 @@ export function SearchSelect({
         <div
           id={listId}
           role="listbox"
-          className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-lg"
+          className="absolute z-50 mt-1.5 max-h-72 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-[0_16px_40px_-12px_rgb(15_23_42_/_0.3)] animate-in fade-in-0 zoom-in-95"
         >
           {shown.length ? (
             shown.map((option, index) => (
@@ -179,17 +202,29 @@ export function SearchSelect({
                 key={option.value}
                 ref={index === active ? (node) => node?.scrollIntoView({ block: "nearest" }) : undefined}
                 className={cn(
-                  "w-full rounded-md px-3 py-2 text-left text-sm",
-                  index === active ? "bg-accent" : "hover:bg-accent",
-                  option.value === value && "font-medium"
+                  "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
+                  index === active ? "bg-primary-soft text-foreground" : "hover:bg-muted",
+                  option.value === value && "font-semibold text-primary"
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setActive(index)}
                 onClick={() => pick(option)}
               >
-                {option.label}
+                <span className="min-w-0 flex-1">{option.label}</span>
+                {option.value === value ? <Check className="h-4 w-4 shrink-0 text-primary" /> : null}
               </button>
             ))
+          ) : onSearchAll && query.trim() ? (
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg bg-primary-soft px-3 py-2.5 text-left text-sm font-medium text-primary hover:bg-primary-soft/70"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void searchAll()}
+              disabled={searching}
+            >
+              {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              {searching ? "Looking" : `${searchAllLabel} “${query.trim()}”`}
+            </button>
           ) : (
             <p className="px-3 py-2 text-sm text-muted-foreground">{emptyText}</p>
           )}

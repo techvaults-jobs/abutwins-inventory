@@ -38,7 +38,7 @@ export function ShopSwitch({
             await setViewShop(next)
           })
         }}
-        className="h-9 rounded-lg border-0 bg-transparent pl-0 pr-2 text-[13px] font-medium text-foreground focus-visible:outline-none disabled:opacity-60"
+        className="h-9 rounded-lg border-0 bg-transparent pl-0 pr-8 text-[13px] font-medium text-foreground focus-visible:outline-none disabled:opacity-60"
       >
         <option value="ALL">All shops together</option>
         {branches.map((branch) => (

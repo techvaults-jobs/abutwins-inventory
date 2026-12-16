@@ -1,5 +1,6 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
+import { fieldBase } from "@/components/ui/field-styles"
 
 export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   /**
@@ -29,7 +30,8 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
       <select
         ref={ref}
         className={cn(
-          "flex h-10 w-full min-w-0 max-w-full rounded-lg border border-input bg-card px-3 text-sm shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-border focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60",
+          fieldBase,
+          "flex h-11 max-w-full cursor-pointer truncate pl-3.5",
           isEmpty && "text-muted-foreground",
           className
         )}

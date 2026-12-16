@@ -212,12 +212,53 @@ body {
 }
 
 @media (max-width: 640px) {
-  input,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
   select,
   textarea,
   button {
     min-height: 44px;
     font-size: 16px;
+  }
+}
+
+/*
+ * Every dropdown wears the same chevron, the shared Select and the few raw
+ * <select>s alike, instead of each phone's browser drawing its own arrow.
+ * Checkboxes and radios take the brand colour.
+ */
+@layer base {
+  select:not([multiple]):not([size]) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 2.5rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.85rem center;
+    background-size: 1rem;
+  }
+  .dark select:not([multiple]):not([size]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  select option {
+    background-color: hsl(var(--popover));
+    color: hsl(var(--popover-foreground));
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: hsl(var(--primary));
+    width: 1.05rem;
+    height: 1.05rem;
+    cursor: pointer;
+  }
+  input[type="date"],
+  input[type="month"],
+  input[type="time"] {
+    color-scheme: light;
+  }
+  .dark input[type="date"],
+  .dark input[type="month"],
+  .dark input[type="time"] {
+    color-scheme: dark;
   }
 }
 

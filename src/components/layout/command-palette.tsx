@@ -183,7 +183,7 @@ export function CommandPalette({ allowedHrefs = [] }: { allowedHrefs?: string[] 
         if (!next) setQuery("")
       }}
     >
-      <DialogContent className="top-[12vh] translate-y-0 overflow-hidden p-0 sm:max-w-xl">
+      <DialogContent className="top-[8vh] overflow-hidden p-0 sm:top-[12vh] sm:max-w-xl sm:translate-y-0">
         <DialogTitle className="sr-only">Search</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-4 pr-12">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />

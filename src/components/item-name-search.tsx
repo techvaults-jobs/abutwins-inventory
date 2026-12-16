@@ -84,7 +84,7 @@ export function ItemNameSearch({
       </div>
 
       {open && !disabled ? (
-        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-lg">
+        <div className="absolute z-50 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-[0_16px_40px_-12px_rgb(15_23_42_/_0.3)] animate-in fade-in-0 zoom-in-95">
           {canUseTyped ? (
             <button
               type="button"

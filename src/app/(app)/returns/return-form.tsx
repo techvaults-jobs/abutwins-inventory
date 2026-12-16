@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select } from "@/components/ui/select"
+import { SearchSelect } from "@/components/search-select"
 import { Textarea } from "@/components/ui/textarea"
 import { formatCurrency, money } from "@/lib/utils"
 import { warrantyState } from "@/lib/warranty"
@@ -696,8 +697,6 @@ function ImeiReturnForm({
   banks: ReturnBank[]
 }) {
   const [extraSold, setExtraSold] = useState<Sold[]>([])
-  const [findCode, setFindCode] = useState("")
-  const [finding, setFinding] = useState(false)
   const [outcome, setOutcome] = useState(fullControl ? "REPAIR" : "REPLACEMENT")
   const [returnValue, setReturnValue] = useState("")
 
@@ -706,7 +705,9 @@ function ImeiReturnForm({
     return [...sold, ...extraSold.filter((r) => !seen.has(r.imei1))]
   }, [sold, extraSold])
 
-  const [imei1, setImei1] = useState(sold[0]?.imei1 ?? "")
+  // Nothing is picked until staff pick it: a first phone filled in for them
+  // was easy to save a return against by mistake.
+  const [imei1, setImei1] = useState("")
   const selected = useMemo(() => soldList.find((r) => r.imei1 === imei1), [soldList, imei1])
   const line = selected?.sale?.items.find((item) => item.imeiId === selected.id)
   const linePrice = money(line?.totalPrice) || money(selected?.product.sellingPrice)
@@ -738,19 +739,15 @@ function ImeiReturnForm({
     setReturnValue(hit?.returnLimit ? String(hit.returnLimit) : "")
   }
 
-  async function lookupSold() {
-    const code = findCode.trim()
-    if (!code) { toast.error("Type or paste the sold IMEI first."); return }
-    setFinding(true)
+  // The list holds the shop's recent sales; an older one is looked up by IMEI.
+  async function lookupSold(code: string) {
     const result = await findSoldImei(code)
-    setFinding(false)
-    if ("error" in result && result.error) { toast.error(result.error); return }
+    if ("error" in result && result.error) { toast.error(result.error, { duration: 9000 }); return }
     if (!("sold" in result) || !result.sold) { toast.error("That IMEI was not found."); return }
     const mapped = mapFoundSold(result.sold)
     const nextList = [...extraSold.filter((r) => r.imei1 !== mapped.imei1), mapped]
     setExtraSold(nextList)
     pickSold(mapped.imei1, [...sold, ...nextList])
-    setFindCode("")
     toast.success("Sold phone found. Check the details below.")
   }
 
@@ -770,43 +767,25 @@ function ImeiReturnForm({
     >
       <input type="hidden" name="returnMode" value="imei" />
 
-      {/* Find by IMEI */}
-      <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-2">
-        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-          Find IMEI not in the list below
-        </p>
-        <div className="flex gap-2">
-          <Input
-            value={findCode}
-            onChange={(e) => setFindCode(e.target.value)}
-            placeholder="Type or scan the sold IMEI"
-            aria-label="Type or scan the sold IMEI"
-            className="flex-1"
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void lookupSold() } }}
-          />
-          <Button type="button" variant="outline" onClick={() => void lookupSold()} disabled={finding} className="shrink-0">
-            {finding ? "Looking up" : <><Search className="h-4 w-4" /> Find</>}
-          </Button>
-        </div>
-      </div>
-
-      {/* Sold device picker */}
+      {/* One box: type the IMEI, the buyer or the invoice */}
       <div className="space-y-1.5">
-        <Label htmlFor="imei-select">Sold device</Label>
-        <Select
-          id="imei-select"
+        <p className="text-sm font-medium">Which phone is coming back?</p>
+        <SearchSelect
           name="imei1"
-          value={imei1}
-          onChange={(e) => pickSold(e.target.value)}
           required
-          emptyLabel="This shop has not sold any device yet. A return needs a device that was sold with a buyer name."
-        >
-          {soldList.map((row) => (
-            <option key={row.imei1} value={row.imei1}>
-              {deviceLabel(row)} · {row.product.name} · {row.customer?.name ?? "Walk-in"}
-            </option>
-          ))}
-        </Select>
+          value={imei1}
+          onChange={(next) => (next ? pickSold(next) : setImei1(""))}
+          options={soldList.map((row) => ({
+            value: row.imei1,
+            label: `${deviceLabel(row)} · ${row.product.name} · ${row.customer?.name ?? "Walk-in"}${row.sale ? ` · ${row.sale.invoiceNumber}` : ""}`,
+          }))}
+          placeholder="Scan or type the IMEI, buyer or invoice"
+          ariaLabel="Which phone is coming back"
+          onSearchAll={lookupSold}
+          searchAllLabel="Search every sale for"
+          emptyText="This shop has no sold phone with a buyer name yet."
+        />
+        <p className="text-xs text-muted-foreground">Recent sales are listed. For an older one, type its full IMEI and press Enter.</p>
       </div>
 
       {/* Selected device card */}
@@ -848,7 +827,7 @@ function ImeiReturnForm({
       ) : (
         <p className="flex items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-sm text-muted-foreground">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          No device found. Use the search above, or attach a buyer name on the invoice first.
+          Pick the phone above to see its sale, buyer and warranty.
         </p>
       )}
 

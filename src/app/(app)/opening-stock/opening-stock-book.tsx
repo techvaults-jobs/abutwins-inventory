@@ -714,7 +714,7 @@ function AddItemModal({
             <select
               value={form.condition}
               onChange={(e) => setForm((prev) => ({ ...prev, condition: e.target.value }))}
-              className="mt-1 flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-sm"
+              className="mt-1 flex h-9 w-full rounded-md border border-input bg-card py-1 pl-3 text-sm shadow-sm"
             >
               {SHOP_CONDITION_OPTIONS.map((row) => (
                 <option key={row.value} value={row.value}>
@@ -737,7 +737,7 @@ function AddItemModal({
             <select
               value={tracking}
               onChange={(e) => setTracking(e.target.value as "NONE" | "IMEI" | "SERIAL")}
-              className="mt-1 flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-sm"
+              className="mt-1 flex h-9 w-full rounded-md border border-input bg-card py-1 pl-3 text-sm shadow-sm"
             >
               <option value="NONE">Pieces (Accessories / General)</option>
               <option value="IMEI">Phone, IMEI</option>

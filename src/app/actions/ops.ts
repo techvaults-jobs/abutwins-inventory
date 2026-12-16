@@ -1401,14 +1401,60 @@ export async function findSoldImei(code: string) {
       branch: true,
     },
   })
-  if (!row) {
-    return {
-      error:
-        "That IMEI is not a sold phone with a buyer name in this shop. Attach the buyer on the invoice first, or check the shop.",
-    }
-  }
+  if (!row) return { error: await whyNotReturnable(cleaned, branchId) }
   const limits = await imeiReturnLimits(prisma, [row])
   return { sold: { ...row, returnLimit: limits.get(row.id) ?? 0 } }
+}
+
+/**
+ * Why a typed IMEI is not on the return list, in the shop's words. One message
+ * used to cover a phone never sold, one already brought back, one sold in the
+ * other shop and one sold with no buyer name, so staff could not tell which
+ * to fix.
+ */
+async function whyNotReturnable(code: string, branchId?: string | null) {
+  const unit = await prisma.imeiRecord.findFirst({
+    where: { OR: [{ imei1: code }, { imei2: code }, { serialNumber: code }, { imei1: { endsWith: code } }] },
+    include: {
+      product: { select: { name: true } },
+      branch: { select: { name: true } },
+      sale: { select: { invoiceNumber: true, customer: { select: { name: true } } } },
+    },
+  })
+  if (!unit) return `No phone with IMEI ${code} is on the system. Check the digits against the box or the receipt.`
+  const name = `${unit.product.name} (${unit.imei1})`
+  const now = statusLabel(unit.status)
+  // Back already: say so first, with who logged it and when. Staff who did
+  // not see the first save go looking for the phone again, and "wrong shop"
+  // sent them off after the wrong problem.
+  const out = unit.status === "SOLD" || unit.status === "SWAPPED"
+  const lastBack = out
+    ? null
+    : await prisma.stockReturn.findFirst({
+        where: { imeiId: unit.id },
+        orderBy: { createdAt: "desc" },
+        select: { returnNumber: true, createdAt: true, user: { select: { name: true, email: true } } },
+      })
+  if (lastBack) {
+    const when = lastBack.createdAt.toLocaleString("en-GB", {
+      timeZone: "Africa/Lagos",
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    })
+    const who = lastBack.user?.name || lastBack.user?.email || "staff"
+    return `${name} has already come back: ${lastBack.returnNumber}, logged by ${who} on ${when}. It is now ${now} in ${unit.branch.name}, so there is nothing left to return. Open the return under Returns to see or edit it.`
+  }
+  if (branchId && unit.branchId !== branchId) {
+    return `${name} is booked to ${unit.branch.name}. Log the return in that shop, or ask someone who can see every shop.`
+  }
+  if (unit.status === "SOLD" && !unit.customerId) {
+    return unit.sale
+      ? `${name} was sold on ${unit.sale.invoiceNumber} with no buyer name on the phone. Open ${unit.sale.invoiceNumber} under Sales and put the buyer's name on it, then find the phone again.`
+      : `${name} is marked sold, but no invoice or buyer is linked to it. Ask the main admin to check it.`
+  }
+  return `${name} has not been sold: it is ${now} in ${unit.branch.name}. Only a sold phone can come back on a return.`
 }
 
 /**
