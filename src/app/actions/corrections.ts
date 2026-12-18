@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache"
 import type { IMEIStatus } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
+import { undoDealerBill } from "@/lib/dealer-bill-cancel"
 import { requireUser } from "@/lib/session"
 import { canHardDelete, isShopOwner } from "@/lib/rbac"
 import { writeAudit } from "@/lib/audit"
@@ -167,6 +168,9 @@ export async function cancelSale(formData: FormData) {
           },
         })
       }
+
+      // A dealer's invoice: its goods read as back with us on the hand-over.
+      await undoDealerBill(tx, sale, user.id)
 
       if (sale.customerId) {
         // The sale put (total − money paid) on their balance, credit note

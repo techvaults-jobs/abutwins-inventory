@@ -27,7 +27,7 @@ type Row = {
   notes: string | null
   out: { units: number; atAgreed: number; atCost: number | null }
   money: { billed: number; collected: number; owed: number }
-  bills: Array<{ id: string; invoiceNumber: string; total: number; paid: number; date: Date }>
+  bills: Array<{ id: string; invoiceNumber: string; total: number; paid: number; date: Date; cancelled: boolean }>
   lines: Array<{
     id: string
     item: string
@@ -177,7 +177,7 @@ function HandOver({ row, canAct }: { row: Row; canAct: boolean }) {
               <p className={cn("text-xs", row.money.owed > 0 ? "text-warning" : "text-success")}>
                 {row.money.owed > 0 ? `${formatCurrency(row.money.owed)} still owed` : "Paid in full"}
                 {" · "}
-                {row.bills.map((b, i) => (
+                {row.bills.filter((b) => !b.cancelled).map((b, i) => (
                   <span key={b.id}>
                     {i ? ", " : ""}
                     <Link href={`/sales/${b.id}`} className="font-medium text-primary hover:underline">{b.invoiceNumber}</Link>
@@ -191,6 +191,17 @@ function HandOver({ row, canAct }: { row: Row; canAct: boolean }) {
               <p className="text-xs text-muted-foreground">Nobody owes anything until goods are billed</p>
             </>
           )}
+          {row.bills.some((b) => b.cancelled) ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Cancelled, owed by nobody:{" "}
+              {row.bills.filter((b) => b.cancelled).map((b, i) => (
+                <span key={b.id}>
+                  {i ? ", " : ""}
+                  <Link href={`/sales/${b.id}`} className="line-through hover:underline">{b.invoiceNumber}</Link>
+                </span>
+              ))}
+            </p>
+          ) : null}
         </div>
       </div>
 

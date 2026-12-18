@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
+import { healCancelledDealerBills } from "@/lib/dealer-bill-cancel"
 import { requireUser } from "@/lib/session"
 import { can } from "@/lib/permissions"
 import { canSeeCost } from "@/lib/rbac"
@@ -457,6 +458,7 @@ export async function getConsignments() {
   if (!(await can(user.role, "view.dealers"))) return null
   const shopFilter = await viewBranchFilter(user)
   const showCost = canSeeCost(user.role)
+  await healCancelledDealerBills()
   const rows = await prisma.consignment.findMany({
     where: shopFilter ? { branchId: shopFilter } : {},
     include: {
@@ -470,7 +472,7 @@ export async function getConsignments() {
         },
         orderBy: { createdAt: "asc" },
       },
-      sales: { select: { id: true, invoiceNumber: true, totalAmount: true, paidAmount: true, saleDate: true } },
+      sales: { select: { id: true, invoiceNumber: true, totalAmount: true, paidAmount: true, saleDate: true, status: true } },
     },
     orderBy: [{ status: "asc" }, { createdAt: "desc" }],
     take: 300,
@@ -480,8 +482,10 @@ export async function getConsignments() {
   const list = rows.map((row) => {
     const valued = row.lines.map((line) => ({ ...line, agreedPrice: money(line.agreedPrice), costPrice: money(line.costPrice) }))
     const out = outstanding(valued)
-    const billed = row.sales.reduce((sum, sale) => sum + money(sale.totalAmount), 0)
-    const collected = row.sales.reduce((sum, sale) => sum + money(sale.paidAmount), 0)
+    // A cancelled invoice is owed by nobody: it counts for nothing here.
+    const live = row.sales.filter((sale) => sale.status !== "CANCELLED")
+    const billed = live.reduce((sum, sale) => sum + money(sale.totalAmount), 0)
+    const collected = live.reduce((sum, sale) => sum + money(sale.paidAmount), 0)
     return {
       id: row.id,
       number: row.number,
@@ -501,6 +505,7 @@ export async function getConsignments() {
         total: money(sale.totalAmount),
         paid: money(sale.paidAmount),
         date: sale.saleDate,
+        cancelled: sale.status === "CANCELLED",
       })),
       lines: valued.map((line) => ({
         id: line.id,
