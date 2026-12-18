@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { FileSpreadsheet, Package, Smartphone } from "lucide-react"
-import { completeReturn, correctReturnValue, restockReturn, undoReturnSendBack } from "@/app/actions/ops"
+import { completeReturn, correctReturnValue, restockReturn, undoReturnRepair, undoReturnSendBack } from "@/app/actions/ops"
 import { ActionForm } from "@/components/action-form"
 import { DayRangeFilter } from "@/components/day-range-filter"
 import { DifferenceSettle } from "@/components/difference-settle"
@@ -732,6 +732,12 @@ function ReturnDetail({
         ) : null}
       </dl>
       <BalanceLine row={row} />
+      {row.outcome === "REPAIR" && row.status === "COMPLETED" ? (
+        <p className="rounded-lg border border-info/20 bg-info-soft px-3 py-2 text-sm text-info">
+          Kept for repair: the phone is still {row.customer.name}&apos;s and they collect it once fixed, so their account
+          did not change. If they gave it back for good, change it below.
+        </p>
+      ) : null}
       {row.notes ? <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{row.notes}</p> : null}
       {row.status === "PENDING" ? (
         <p className="rounded-lg border border-warning/20 bg-warning/10 px-3 py-2 text-sm text-warning">
@@ -743,6 +749,9 @@ function ReturnDetail({
       ) : null}
       {canReconfirm && row.status === "COMPLETED" && (row.outcome === "CREDIT_NOTE" || row.outcome === "REFUND") ? (
         <EditReturn row={row} banks={banks} returnValue={returnValue} onDone={onDone} />
+      ) : null}
+      {canReconfirm && row.status === "COMPLETED" && row.outcome === "REPAIR" && row.imei ? (
+        <UndoRepair row={row} banks={banks} returnValue={returnValue} onDone={onDone} />
       ) : null}
       {canReconfirm && row.status === "COMPLETED" && row.outcome === "SEND_TO_SUPPLIER" && row.imei ? (
         <UndoSendBack row={row} banks={banks} returnValue={returnValue} onDone={onDone} />
@@ -817,6 +826,62 @@ function UndoSendBack({
         <label className="block text-sm">
           <span className="mb-1 block text-xs font-medium text-muted-foreground">Why you are changing it</span>
           <Input name="editReason" placeholder="Example: picked send to supplier by mistake, phone is fine to sell" required minLength={4} />
+        </label>
+      </ActionForm>
+    </details>
+  )
+}
+
+/**
+ * The CEO's and the main admin's fix for a return saved as Repair when the
+ * customer gave the phone back: the repair is cancelled, the phone is the
+ * shop's, and the customer is settled.
+ */
+function UndoRepair({
+  row,
+  banks,
+  returnValue,
+  onDone,
+}: {
+  row: ReturnRow
+  banks: RefundBank[]
+  returnValue: number | null
+  onDone: () => void
+}) {
+  const [outcome, setOutcome] = useState("CREDIT_NOTE")
+  return (
+    <details className="rounded-xl border border-border p-3">
+      <summary className="cursor-pointer text-sm font-semibold">They gave it back, it was not left for repair</summary>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Picked Repair by mistake? This cancels the repair job, makes the phone the shop&apos;s (Faulty, off the shelf until
+        someone puts it back) and settles {row.customer.name}: what they still owe on the invoice is cleared first, the rest
+        becomes credit or a refund.
+      </p>
+      <ActionForm
+        action={undoReturnRepair}
+        submit="Settle the customer"
+        successMessage="Repair cancelled and the customer settled. Their account shows the return."
+        size="sm"
+        variant="outline"
+        onSuccess={onDone}
+        className="mt-3 space-y-2"
+      >
+        <input type="hidden" name="id" value={row.id} />
+        <label className="block text-sm">
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">What the customer got</span>
+          <Select name="outcome" value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+            <option value="CREDIT_NOTE">Credit note (clears what they owe; any rest to spend at the till)</option>
+            <option value="REFUND">Refund (clears what they owe; any rest paid back by cash or bank)</option>
+          </Select>
+        </label>
+        {outcome === "REFUND" ? <BankPicker banks={banks} branchId={row.branchId} label="Bank the refund is paid from (if money goes back)" required={false} /> : null}
+        <label className="block text-sm">
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">Value of the return (₦): what it sold for</span>
+          <Input name="returnValue" type="number" min={0} step="0.01" defaultValue={returnValue || ""} required />
+        </label>
+        <label className="block text-sm">
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">Why you are changing it</span>
+          <Input name="editReason" placeholder="Example: customer returned the phone, not for repair" required minLength={4} />
         </label>
       </ActionForm>
     </details>

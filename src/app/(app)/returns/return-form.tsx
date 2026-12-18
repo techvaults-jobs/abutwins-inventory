@@ -122,6 +122,17 @@ const FAULTS = [
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+/** What each outcome does to the customer's account, said where it is picked. */
+const OUTCOME_EFFECT: Record<string, string> = {
+  REPAIR:
+    "The phone stays the customer's: we fix it and they collect it. Their account does not change, so anything they owe on it is still owed. If they are giving it back for good, pick Credit note or Refund.",
+  REPLACEMENT: "They take another item from our stock instead. Any difference in price goes on their account or is paid.",
+  REFUND: "Clears what they still owe on the invoice first; only what they really paid comes back as cash or bank.",
+  CREDIT_NOTE: "Clears what they still owe on the invoice first; the rest stays on their account to spend at the till.",
+  SEND_TO_SUPPLIER: "The phone goes back to the supplier. The customer's account does not change here: anything they owe is still owed.",
+  RESTOCK: "Back on our shelf, and nothing goes back to the customer: their account does not change.",
+}
+
 function deviceLabel(row: { imei1: string; serialNumber?: string | null }) {
   if (row.serialNumber && row.serialNumber !== row.imei1) return `${row.imei1} · serial ${row.serialNumber}`
   return row.imei1
@@ -502,12 +513,28 @@ function OutcomeFields({
           onChange={(e) => handleOutcome(e.target.value)}
           required
         >
+          {outcome === "" ? (
+            <option value="" disabled>
+              Pick what happens next
+            </option>
+          ) : null}
           {outcomeOptions.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
             </option>
           ))}
         </Select>
+        {OUTCOME_EFFECT[outcome] ? (
+          <p
+            className={cn(
+              "flex items-start gap-1.5 rounded-lg px-3 py-2 text-xs",
+              outcome === "REPAIR" || outcome === "RESTOCK" || outcome === "SEND_TO_SUPPLIER" ? "bg-warning-soft text-warning" : "bg-muted/60 text-muted-foreground"
+            )}
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            {OUTCOME_EFFECT[outcome]}
+          </p>
+        ) : null}
       </div>
 
       {/* On the shop floor the condition follows the reason: the item always
@@ -697,7 +724,10 @@ function ImeiReturnForm({
   banks: ReturnBank[]
 }) {
   const [extraSold, setExtraSold] = useState<Sold[]>([])
-  const [outcome, setOutcome] = useState(fullControl ? "REPAIR" : "REPLACEMENT")
+  // Managers start with nothing picked. Repair used to be filled in for them,
+  // and a phone given back for good was saved as a repair: the customer's
+  // account never moved.
+  const [outcome, setOutcome] = useState(fullControl ? "" : "REPLACEMENT")
   const [returnValue, setReturnValue] = useState("")
 
   const soldList = useMemo(() => {

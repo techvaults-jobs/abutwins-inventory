@@ -2763,6 +2763,150 @@ export async function undoReturnSendBack(formData: FormData) {
   return { success: true }
 }
 
+/**
+ * A finished return saved as "Repair" when the customer was in fact giving the
+ * phone back. A repair leaves the phone theirs and their account as it was
+ * (they collect it once fixed), so a buyer on credit went on owing for a
+ * phone the shop had kept. The CEO's and the main admin's fix: the repair job
+ * is cancelled, the phone becomes the shop's (still faulty, off the shelf),
+ * and the customer is settled the way Apply settles a credit note or refund.
+ * Only while the phone is still in the shop: one handed back repaired stays a
+ * repair.
+ */
+export async function undoReturnRepair(formData: FormData) {
+  const user = await requireUser()
+  if (!isShopOwner(user.role)) {
+    return { error: "Only the CEO or the main admin can change a finished return." }
+  }
+  const id = String(formData.get("id") || "")
+  const why = String(formData.get("editReason") || "").trim()
+  if (why.length < 4) return { error: "Say why the return is being changed, for Who did what." }
+  const outcomeRaw = String(formData.get("outcome") || "CREDIT_NOTE")
+  if (outcomeRaw !== "CREDIT_NOTE" && outcomeRaw !== "REFUND") return { error: "Pick Credit note or Refund." }
+  const nextOutcome = outcomeRaw as "CREDIT_NOTE" | "REFUND"
+  const typed = money(Number(formData.get("returnValue")))
+  if (!Number.isFinite(typed) || typed <= 0) return { error: "Type what the phone is worth to the customer: what it sold for." }
+
+  const record = await prisma.stockReturn.findUnique({
+    where: { id },
+    include: { imei: { include: { product: true } }, customer: { select: { name: true } } },
+  })
+  if (!record) return { error: "We could not find that return." }
+  if (!(await canReachBranch(user, record.branchId))) return { error: OTHER_SHOP }
+  if (record.status !== "COMPLETED" || record.outcome !== "REPAIR") {
+    return { error: "Only a finished return that went to repair can be changed here." }
+  }
+  if (!record.imeiId || !record.imei) return { error: "This return has no phone on it." }
+  if (!["FAULTY", "REPAIRED"].includes(record.imei.status) || record.imei.customerId !== record.customerId) {
+    return {
+      error: `${record.imei.imei1} is ${statusLabel(record.imei.status).toLowerCase()} now, not waiting in the shop for ${record.customer.name}, so this return cannot be changed.`,
+    }
+  }
+  const handedBack = await prisma.repair.findFirst({
+    where: { imeiId: record.imeiId, status: "DELIVERED", updatedAt: { gte: record.createdAt } },
+    select: { repairNumber: true },
+  })
+  if (handedBack) {
+    return { error: `${record.imei.imei1} was repaired and handed back on ${handedBack.repairNumber}, so it stays a repair.` }
+  }
+
+  const sale = record.saleId ? await prisma.sale.findUnique({ where: { id: record.saleId }, include: { items: true } }) : null
+  if (record.saleId && !sale) return { error: "We could not find the invoice behind this return." }
+  // Never more than the phone sold for, less its share of any invoice discount.
+  const line = sale?.items.find((row) => row.imeiId === record.imeiId)
+  if (sale && line) {
+    const already = await returnedSoFar(prisma, { saleId: sale.id, saleItemId: line.id, excludeReturnId: record.id })
+    const cap = returnValueLimit({ sale, line, quantity: 1, already })
+    if (overLimit(typed, cap.limit)) {
+      return { error: `The most this return can be worth is ${formatCurrency(cap.limit)}: what it sold for, less other returns on the invoice.` }
+    }
+  }
+  const earlier = sale ? await earlierReturnMoney(prisma, sale.id, record.id) : { value: 0, cashOut: 0 }
+  const split = refundSplit({ asked: typed, outcome: nextOutcome, sale, earlier })
+  const bankId = String(formData.get("bankAccountId") || "")
+  let refundBank: { id: string; label: string } | null = null
+  if (nextOutcome === "REFUND" && split.cashOut > 0.005) {
+    if (bankId === "CASH") {
+      const cashGate = await assertCashAvailable(record.branchId, split.cashOut)
+      if (!cashGate.ok) return { error: cashGate.error }
+    } else if (bankId) {
+      const bank = await prisma.bankAccount.findFirst({ where: { id: bankId, isActive: true }, select: { id: true, bankName: true, accountNumber: true, branchId: true } })
+      if (!bank) return { error: "That bank account is no longer on the list. Pick another." }
+      if (!(await canReachBranch(user, bank.branchId))) return { error: OTHER_SHOP }
+      refundBank = { id: bank.id, label: `${bank.bankName} ${bank.accountNumber}` }
+    } else return { error: "Pick Cash or the bank account the refund is paid from." }
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const sealed = await tx.stockReturn.updateMany({
+        where: { id, status: "COMPLETED", outcome: "REPAIR" },
+        data: {
+          outcome: nextOutcome,
+          faultClass: "FAULTY_STOCK",
+          returnValue: split.value.toFixed(2),
+          refundAmount: split.value.toFixed(2),
+        },
+      })
+      if (sealed.count !== 1) throw new ConflictError("Someone already changed this return. Refresh to see it.")
+
+      const cancelled = await tx.repair.updateMany({
+        where: { imeiId: record.imeiId!, customerId: record.customerId, status: { notIn: ["DELIVERED", "CANCELLED"] } },
+        data: { status: "CANCELLED", notes: `Cancelled: ${record.returnNumber} became a ${nextOutcome === "REFUND" ? "refund" : "credit note"}. The phone is the shop's now.` },
+      })
+
+      await settleReturnMoney(tx, {
+        returnId: record.id,
+        returnNumber: record.returnNumber,
+        customerId: record.customerId,
+        customerName: record.customer.name,
+        branchId: record.branchId,
+        outcome: nextOutcome,
+        typed: split.value,
+        sale,
+        refundBank,
+        refundCash: bankId === "CASH",
+      })
+
+      // The shop's now: faulty and off the shelf until someone puts it back.
+      const ours = await tx.imeiRecord.updateMany({
+        where: { id: record.imeiId!, status: { in: ["FAULTY", "REPAIRED"] }, customerId: record.customerId },
+        data: { status: "FAULTY", customerId: null },
+      })
+      if (ours.count !== 1) throw new ConflictError(`${record.imei!.imei1} was moved by someone else. Refresh to see it.`)
+
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "UPDATE",
+          entityType: "Return",
+          entityId: record.returnNumber,
+          oldValue: JSON.stringify({ outcome: record.outcome, returnValue: money(record.returnValue) || money(record.refundAmount), imeiStatus: record.imei!.status }),
+          newValue: JSON.stringify({
+            outcome: nextOutcome,
+            returnValue: split.value,
+            debtCleared: split.debtRelief,
+            refundPaid: split.cashOut || null,
+            repairsCancelled: cancelled.count,
+            imeiStatus: "FAULTY",
+            why,
+            note: `Return ${record.returnNumber} (${record.customer.name}) changed by ${user.name || user.email}: ${record.imei!.imei1} was given back, not left for repair.`,
+          }),
+          branchId: record.branchId,
+          risk: "HIGH",
+        },
+      })
+    })
+  } catch (error) {
+    return { error: shopError(error, "Could not change this return. Nothing was changed.") }
+  }
+  refreshOps()
+  revalidatePath("/repairs")
+  revalidatePath(`/customers/${record.customerId}`)
+  if (sale) revalidatePath(`/sales/${sale.id}`)
+  return { success: true }
+}
+
 export async function getSwaps() {
   const user = await requireUser()
   const branchId = await viewBranchFilter(user)
