@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select"
 import { can, canUndo } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 import { requireUser } from "@/lib/session"
+import { activeViewShop } from "@/lib/branch-scope"
 import { shopCashOnHand } from "@/lib/shop-cash"
 import { watDayKey } from "@/lib/lagos-day"
 import { formatCurrency, formatDate, money } from "@/lib/utils"
@@ -45,7 +46,10 @@ export default async function MoveCashToBankPage() {
     name: shop.name,
     cash: Math.max(0, tills[index].available - (waitingByShop.get(shop.id) ?? 0)),
   }))
-  const myShop = ready.find((shop) => shop.id === me.branchId) ?? ready[0]
+  // Start on the shop picked in the header (head office), else the person's own shop.
+  const viewed = await activeViewShop(me)
+  const myShop =
+    ready.find((shop) => shop.id === viewed) ?? ready.find((shop) => shop.id === me.branchId) ?? ready[0]
   // The shop's own accounts first, then the rest of our accounts.
   const bankOptions = [...banks].sort(
     (a, b) => Number(b.branchId === myShop?.id) - Number(a.branchId === myShop?.id)
