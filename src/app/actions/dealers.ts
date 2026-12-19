@@ -106,7 +106,8 @@ export async function getDealerLookups() {
   ])
   return {
     branches,
-    defaultBranchId: user.branchId ?? branches[0]?.id ?? "",
+    // The header's shop when one is picked (the list holds only it), else the person's own.
+    defaultBranchId: branches.find((branch) => branch.id === user.branchId)?.id ?? branches[0]?.id ?? "",
     customers: customers.map((row) => ({
       id: row.id,
       name: row.name,

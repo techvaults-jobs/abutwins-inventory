@@ -7,6 +7,7 @@ import { DifferenceSettle } from "@/components/difference-settle"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { formatCurrency } from "@/lib/utils"
+import { useShopPick } from "@/hooks/use-shop-pick"
 import { SHOP_CONDITION_OPTIONS, shopConditionLabel } from "@/lib/conditions"
 import { STORAGE_OPTIONS } from "@/lib/item-specs"
 import { UNIT_IDENTITY_OPTIONS, type UnitIdentityKind } from "@/lib/unit-identity"
@@ -46,6 +47,7 @@ export function SwapForm({
   branches,
   banks,
   defaultBranchId,
+  viewShop = null,
   successHref,
 }: {
   successHref?: string
@@ -56,9 +58,16 @@ export function SwapForm({
   branches: Branch[]
   banks: SwapBank[]
   defaultBranchId?: string | null
+  /** The shop the header narrowed the customers to, or null for every shop. */
+  viewShop?: string | null
 }) {
-  const [branchId, setBranchId] = useState(defaultBranchId || branches[0]?.id || "")
   const [customerId, setCustomerId] = useState("")
+  // Customers are loaded for the header's shop: picking another loads that shop's.
+  const { shopId: branchId, pick: pickBranch, moving: movingShop } = useShopPick(
+    defaultBranchId || branches[0]?.id || "",
+    viewShop,
+    () => setCustomerId("")
+  )
   const [tradeValue, setTradeValue] = useState("")
   const [givenValue, setGivenValue] = useState("")
   const [identityKind, setIdentityKind] = useState<UnitIdentityKind>("IMEI")
@@ -126,8 +135,9 @@ export function SwapForm({
           <Select
             name="branchId"
             value={branchId}
+            disabled={movingShop}
             onChange={(event) => {
-              setBranchId(event.target.value)
+              pickBranch(event.target.value)
               setCustomerId("")
             }}
             required

@@ -17,6 +17,7 @@ import { downloadTable } from "@/lib/download-table"
 import type { LetterheadBrand } from "@/lib/letterhead"
 import { countByStockCategory, matchesStockCategory, STOCK_CATEGORY_FILTERS } from "@/lib/stock-categories"
 import { formatCurrency, money } from "@/lib/utils"
+import { useShopPick } from "@/hooks/use-shop-pick"
 
 type Branch = { id: string; name: string; code?: string }
 type StockItem = {
@@ -41,12 +42,15 @@ export function StockCountView({
   branches,
   inventory,
   defaultBranchId,
+  viewShop = null,
   brand,
   atCost = false,
 }: {
   branches: Branch[]
   inventory: StockItem[]
   defaultBranchId?: string | null
+  /** The shop the header narrowed the stock to, or null for every shop. */
+  viewShop?: string | null
   /**
    * The CEO values the count at cost. Everyone else values it at sell price:
    * their "costPrice" fields already hold the selling price from the server.
@@ -56,9 +60,14 @@ export function StockCountView({
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
-  const [branchId, setBranchId] = useState(defaultBranchId || branches[0]?.id || "")
   const [notes, setNotes] = useState("")
   const [counts, setCounts] = useState<Record<string, number>>({})
+  // The stock is loaded for the header's shop: picking another loads that shop's.
+  const { shopId: branchId, pick: pickBranch, moving: movingShop } = useShopPick(
+    defaultBranchId || branches[0]?.id || "",
+    viewShop,
+    () => setCounts({})
+  )
   const [query, setQuery] = useState("")
   const [categoryFilter, setCategoryFilter] = useState("ALL")
 
@@ -313,7 +322,7 @@ export function StockCountView({
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 text-sm">
               <span className="eyebrow shrink-0">Shop</span>
-              <Select value={branchId} onChange={(event) => setBranchId(event.target.value)} disabled={busy} className="h-9 w-52">
+              <Select value={branchId} onChange={(event) => pickBranch(event.target.value)} disabled={busy || movingShop} className="h-9 w-52">
                 {branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
                     {branch.name}

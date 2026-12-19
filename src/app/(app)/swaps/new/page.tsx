@@ -47,6 +47,7 @@ export default async function StartSwapPage() {
           label: `${bank.bankName} ${bank.accountNumber}${bank.accountName ? ` · ${bank.accountName}` : ""} (${bank.branch.name})`,
         }))}
         defaultBranchId={lookups.branchId}
+        viewShop={lookups.viewShop}
       />
     </FormScreen>
   )

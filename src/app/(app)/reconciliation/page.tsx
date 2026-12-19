@@ -58,6 +58,7 @@ export default async function ReconciliationPage() {
         branches={activeBranches}
         inventory={formattedInventory}
         defaultBranchId={lookups.branchId}
+        viewShop={lookups.viewShop}
         brand={letterheadFromSettings(settings)}
         atCost={atCost}
       />

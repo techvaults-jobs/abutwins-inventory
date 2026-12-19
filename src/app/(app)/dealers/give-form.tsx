@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { DecisionModal } from "@/components/ui/decision-modal"
 import { openingPrice } from "@/lib/pricing"
 import { formatCurrency } from "@/lib/utils"
+import { useShopPick } from "@/hooks/use-shop-pick"
 
 type Dealer = { id: string; name: string; phone: string; owed: number; creditLimit: number }
 type Prices = { sellingPrice: number; minimumPrice: number; costPrice: number; resellerMarkup?: number; resellerQuote?: number }
@@ -61,7 +62,8 @@ export function GiveForm({
   dealers: Dealer[]
 }) {
   const router = useRouter()
-  const [branchId, setBranchId] = useState(defaultBranchId)
+  // Follows the shop picked in the header.
+  const { shopId: branchId, setShopId: setBranchId } = useShopPick(defaultBranchId, null)
   const [dealerQuery, setDealerQuery] = useState("")
   const [dealerId, setDealerId] = useState("")
   const [newDealer, setNewDealer] = useState(false)

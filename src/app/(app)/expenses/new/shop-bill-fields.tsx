@@ -1,10 +1,10 @@
 "use client"
 
-import { useState } from "react"
 import { FormField } from "@/components/form-field"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { formatCurrency } from "@/lib/utils"
+import { useShopPick } from "@/hooks/use-shop-pick"
 
 export type ShopTill = {
   id: string
@@ -29,7 +29,8 @@ export function ShopBillFields({
   defaultShopId: string
   categories: ReadonlyArray<readonly [string, string]>
 }) {
-  const [shopId, setShopId] = useState(defaultShopId)
+  // Follows the shop picked in the header.
+  const { shopId, setShopId } = useShopPick(defaultShopId, null)
   const shop = shops.find((row) => row.id === shopId) ?? shops[0]
   const cash = shop?.cash ?? 0
   const held = shop?.held ?? 0

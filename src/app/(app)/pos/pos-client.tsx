@@ -21,6 +21,7 @@ import { formatCondition } from "@/lib/status"
 import { phoneLookLabel } from "@/lib/phone-look"
 import { BellRing, ChevronDown, Loader2, PlusCircle, RotateCcw, ScanLine, Trash2 } from "lucide-react"
 import { useDecision } from "@/hooks/use-decision"
+import { useShopPick } from "@/hooks/use-shop-pick"
 import { AnimatedNumber } from "@/components/animated-number"
 
 /** One stable key per sale line: a phone by its IMEI, pieces by their item (they merge). */
@@ -86,6 +87,7 @@ export function PosClient({
   branches: serverBranches,
   bankAccounts: serverBankAccounts = [],
   defaultBranchId,
+  viewShop = null,
   canOverrideFloor: serverCanOverrideFloor,
   canSeeCost: serverCanSeeCost,
 }: {
@@ -95,6 +97,8 @@ export function PosClient({
   branches: TillBranch[]
   bankAccounts?: TillBankAccount[]
   defaultBranchId?: string | null
+  /** The shop the header narrowed these figures to, or null for every shop. */
+  viewShop?: string | null
   canOverrideFloor?: boolean
   canSeeCost?: boolean
 }) {
@@ -120,7 +124,6 @@ export function PosClient({
   const canSeeCost = deviceList ? Boolean(deviceList.canSeeCost) : Boolean(serverCanSeeCost)
   const [query, setQuery] = useState("")
   const [customerId, setCustomerId] = useState("")
-  const [branchId, setBranchId] = useState(defaultBranchId || serverBranches[0]?.id || "")
   const [method, setMethod] = useState<"CASH" | "BANK" | "SPLIT" | "CREDIT">("CASH")
   // Use the buyer's credit note on this sale. On by default whenever the
   // picked buyer has one; the cashier can turn it off.
@@ -169,6 +172,17 @@ export function PosClient({
       category?: string | null
     }>
   >([])
+  // The header moved the till to another shop: what was rung up belongs to the shop before.
+  const {
+    shopId: branchId,
+    pick: pickBranch,
+    moving: movingShop,
+    setShopId: setBranchId,
+  } = useShopPick(defaultBranchId || serverBranches[0]?.id || "", viewShop, () => {
+    setCart([])
+    setPaid(0)
+    setCustomerId("")
+  })
   const [orderDiscount, setOrderDiscount] = useState(0)
   const [discountReason, setDiscountReason] = useState("")
   const [busy, setBusy] = useState(false)
@@ -251,7 +265,7 @@ export function PosClient({
       })
       if (!ok) return
     }
-    setBranchId(newBranchId)
+    pickBranch(newBranchId)
     setCart([])
     setPaid(0)
     setCustomerId("")
@@ -1583,13 +1597,18 @@ export function PosClient({
             {branches.length > 1 ? (
               <label className="block text-sm">
                 <span className="mb-1.5 block font-medium">Shop</span>
-                <Select value={branchId} onChange={(event) => void handleBranchChange(event.target.value)}>
+                <Select value={branchId} disabled={movingShop} onChange={(event) => void handleBranchChange(event.target.value)}>
                   {branches.map((branch) => (
                     <option key={branch.id} value={branch.id}>
                       {branch.name}
                     </option>
                   ))}
                 </Select>
+                {movingShop ? (
+                  <span className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading this shop's stock and buyers
+                  </span>
+                ) : null}
               </label>
             ) : null}
 

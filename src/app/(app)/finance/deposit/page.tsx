@@ -112,7 +112,7 @@ export default async function MoveCashToBankPage() {
           >
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField label="From the till at">
-                <Select name="branchId" required defaultValue={myShop?.id}>
+                <Select key={myShop?.id} name="branchId" required defaultValue={myShop?.id}>
                   {ready.map((shop) => (
                     <option key={shop.id} value={shop.id}>
                       {shop.name} · {formatCurrency(shop.cash)} in the till

@@ -11,6 +11,7 @@ export default async function PosPage() {
       branches={data.branches}
       bankAccounts={data.bankAccounts}
       defaultBranchId={data.branchId}
+      viewShop={data.viewShop}
       canOverrideFloor={data.canOverrideFloor}
       canSeeCost={data.canSeeCost}
     />

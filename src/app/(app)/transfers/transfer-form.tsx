@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select"
 import { downloadTable } from "@/lib/download-table"
 import { formatCurrency, money } from "@/lib/utils"
 import { watDayKey } from "@/lib/lagos-day"
+import { useShopPick } from "@/hooks/use-shop-pick"
 
 type Branch = { id: string; name: string; code?: string }
 type Product = {
@@ -57,7 +58,8 @@ export function TransferForm({
   const router = useRouter()
   const unitWord = atCost ? "Unit cost" : "Unit price"
   const valueWord = atCost ? "Cost value" : "Value at sell price"
-  const [fromId, setFromId] = useState(defaultFromId || branches[0]?.id || "")
+  // Follows the shop picked in the header.
+  const { shopId: fromId, setShopId: setFromId } = useShopPick(defaultFromId || branches[0]?.id || "", null)
   const receivers = destinations?.length ? destinations : branches
   const [toId, setToId] = useState(() => receivers.find((row) => row.id !== (defaultFromId || branches[0]?.id))?.id || "")
   const [busy, setBusy] = useState(false)

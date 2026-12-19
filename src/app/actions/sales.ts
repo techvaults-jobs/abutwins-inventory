@@ -296,6 +296,8 @@ export async function getPosLookups() {
       accountName: row.accountName,
     })),
     branchId: defaultBranchId,
+    // The shop the figures above were narrowed to by the header, or null for every shop.
+    viewShop: canAll ? viewShop || null : null,
     allowBelowMinimum: settings.allowBelowMinimum,
     // The shop-wide switch grants the same freedom as the permission, the way it
     // already works for neighbour fills. It was being read here and then dropped.
