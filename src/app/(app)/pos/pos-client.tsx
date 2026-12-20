@@ -1606,7 +1606,7 @@ export function PosClient({
                 </Select>
                 {movingShop ? (
                   <span className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading this shop's stock and buyers
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading this shop&apos;s stock and buyers
                   </span>
                 ) : null}
               </label>
