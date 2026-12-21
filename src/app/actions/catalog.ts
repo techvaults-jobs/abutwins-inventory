@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { watDayKey } from "@/lib/lagos-day"
 import { claimImei, ConflictError, drawStock, settle, shiftStock } from "@/lib/concurrency"
 import { requireUser } from "@/lib/session"
-import { canReachBranch, OTHER_SHOP, resolveWritableShopId } from "@/lib/branch-scope"
+import { canReachBranch, OTHER_SHOP, resolveWritableShopId, viewBranchFilter } from "@/lib/branch-scope"
 import { isSuperAdmin } from "@/lib/roles"
 import { canAddItemName, canChangeCost, canChangePrices, canHardDelete, canManageCatalog, canSeePriceListCost, PRICE_SETTER_ROLES, setsStartingPrices } from "@/lib/rbac"
 import { can } from "@/lib/permissions"
@@ -115,6 +115,10 @@ export async function getProductLookups() {
 
 export async function getProducts(search?: string) {
   const user = await requireUser()
+  // Stock is per shop. Shop staff, managers included, count only their own
+  // shop's: the Iwo Road vault saw every shop's stock added into hers (client,
+  // 21 Dec 2026). Head office sees the shop picked in the header, or all.
+  const shopId = await viewBranchFilter(user)
   const rows = await prisma.product.findMany({
     where: {
       isActive: true,
@@ -130,9 +134,9 @@ export async function getProducts(search?: string) {
     include: {
       brand: true,
       category: true,
-      inventory: { include: { branch: true } },
+      inventory: { where: shopId ? { branchId: shopId } : undefined, include: { branch: true } },
       packs: { select: { id: true, name: true, units: true }, orderBy: { units: "desc" } },
-      _count: { select: { imeiRecords: true } },
+      _count: { select: { imeiRecords: shopId ? { where: { branchId: shopId } } : true } },
     },
     orderBy: { updatedAt: "desc" },
   })

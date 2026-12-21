@@ -68,7 +68,7 @@ export function ProductManageDialog({
             {canRemove ? `Change or remove: ${product.name}` : `Change: ${product.name}`}
           </DialogTitle>
           <DialogDescription>
-            Item code {product.sku}. Brand {product.brand}. {product.units} on the shelf across shops.
+            Item code {product.sku}. Brand {product.brand}. {product.units} on the shelf{branches.length === 1 ? ` at ${branches[0].branchName}` : " across shops"}.
           </DialogDescription>
         </DialogHeader>
 

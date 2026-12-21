@@ -465,11 +465,21 @@ export async function getSuppliers() {
   // Every house, the opening stock ones included. Their opening bills come
   // back on their own (openingBills): the stock's starting value is shown,
   // but it is never part of what we owe.
+  // Suppliers are shared, but their bills are per shop: shop staff see only
+  // their own shop's dealings, as on one supplier's page. Head office sees the
+  // shop picked in the header, or all.
+  const shopId = await viewBranchFilter(user)
+  const shop = shopId ? { branchId: shopId } : {}
   const houses = await prisma.supplier.findMany({
     include: {
-      _count: { select: { purchases: true, imeiRecords: true } },
+      _count: {
+        select: {
+          purchases: shopId ? { where: shop } : true,
+          imeiRecords: shopId ? { where: shop } : true,
+        },
+      },
       purchases: {
-        where: payablePurchaseWhere,
+        where: { ...payablePurchaseWhere, ...shop },
         select: {
           id: true,
           invoiceNumber: true,
@@ -487,7 +497,7 @@ export async function getSuppliers() {
     orderBy: { name: "asc" },
   })
   const openingBills = await prisma.purchase.findMany({
-    where: { ...openingStockPurchaseWhere, supplierId: { in: houses.map((house) => house.id) } },
+    where: { ...openingStockPurchaseWhere, ...shop, supplierId: { in: houses.map((house) => house.id) } },
     select: {
       id: true,
       supplierId: true,
@@ -511,7 +521,7 @@ export async function getSuppliers() {
   const openingNames = houses.filter((house) => isOpeningStockSupplierName(house.name)).map((house) => house.id)
   const unbilled = openingNames.length
     ? await prisma.imeiRecord.findMany({
-        where: { supplierId: { in: openingNames }, purchaseId: null },
+        where: { supplierId: { in: openingNames }, purchaseId: null, ...shop },
         select: { supplierId: true, product: { select: { costPrice: true } } },
       })
     : []
