@@ -15,6 +15,7 @@ import { PeriodPicker } from "@/components/period-picker"
 import { statusLabel } from "@/lib/status"
 import { PageHeader, StatCard, StatGrid, StatusBadge, TonePill, Toolbar } from "@/components/shared"
 import { formatCurrency, formatDate, money } from "@/lib/utils"
+import { supplierRemoval } from "@/lib/party-removal"
 import {
   formatPurchaseBalanceCell,
   formatValueOwingMinus,
@@ -37,13 +38,9 @@ export default async function SupplierDetailPage({
   if (!supplier) notFound()
   const [opening, contras] = await Promise.all([getSupplierOpening(id), getSupplierContras(id)])
   const me = await requireUser()
-  // Only a house added by mistake, with nothing on record, can be removed.
-  const removable =
-    canHardDelete(me.role) &&
-    Math.abs(money(supplier.creditBalance)) < 0.005 &&
-    supplier.purchases.length === 0 &&
-    supplier.imeiRecords.length === 0 &&
-    !supplier.openingBills.length
+  // The CEO and the main admin can remove a house added by mistake; when
+  // something keeps it on the system, the button says what.
+  const removal = canHardDelete(me.role) ? await supplierRemoval(supplier.id) : null
 
   // The account as it stands today, whatever period is picked below: what we
   // owe on each shop's unpaid bills, oldest first, for Pay supplier.
@@ -165,7 +162,7 @@ export default async function SupplierDetailPage({
             title={`Edit details: ${supplier.name}`}
             description="Put right a name, phone or contact typed wrong. Their bills and balance are not changed here."
             save={updateSupplier}
-            remove={removable ? { action: removeSupplier, what: supplier.name } : undefined}
+            remove={removal ? { action: removeSupplier, what: supplier.name, blockers: removal.blockers } : undefined}
             fields={[
               { name: "name", label: "Name", value: supplier.name, required: true },
               { name: "phone", label: "Phone", value: supplier.phone, type: "tel" },

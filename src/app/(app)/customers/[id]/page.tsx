@@ -21,6 +21,7 @@ import { getContraSetup } from "@/app/actions/contra"
 import { PeriodPicker } from "@/components/period-picker"
 import { linkPeriod } from "@/lib/lagos-day"
 import { summariseAccount, type AccountSummary } from "@/lib/customer-statement"
+import { customerRemoval } from "@/lib/party-removal"
 
 export default async function CustomerDetailPage({
   params,
@@ -56,11 +57,9 @@ export default async function CustomerDetailPage({
   const closingOfPeriod = window ? (allEntries.length ? money(allEntries[0].balance) : openingOfPeriod) : money(found.currentBalance)
   const me = await requireUser()
   const mayChangeLimit = isShopOwner(me.role) || (await canApprove(me.role))
-  // Only someone added by mistake, with nothing on record, can be removed.
-  const removable =
-    canHardDelete(me.role) &&
-    Math.abs(money(customer.currentBalance)) < 0.005 &&
-    [found.sales, found.ledgerEntries, found.returns, found.swaps, found.imeiRecords].every((rows) => rows.length === 0)
+  // The CEO and the main admin can remove someone added by mistake; when
+  // something keeps them on the system, the button says what.
+  const removal = canHardDelete(me.role) ? await customerRemoval(customer.id) : null
   const banks = await prisma.bankAccount.findMany({
     where: { isActive: true, branchId: customer.branchId },
     orderBy: [{ bankName: "asc" }, { accountNumber: "asc" }],
@@ -130,7 +129,7 @@ export default async function CustomerDetailPage({
             title={`Edit details: ${customer.name}`}
             description="Put right a name, phone or address typed wrong. What they owe is not changed here."
             save={updateCustomer}
-            remove={removable ? { action: removeCustomer, what: customer.name } : undefined}
+            remove={removal ? { action: removeCustomer, what: customer.name, blockers: removal.blockers } : undefined}
             fields={[
               { name: "name", label: "Name", value: customer.name, required: true },
               { name: "phone", label: "Phone", value: customer.phone, type: "tel", required: true },

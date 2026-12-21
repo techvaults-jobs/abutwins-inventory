@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { Pencil } from "lucide-react"
+import { Pencil, Trash2 } from "lucide-react"
 import { ActionForm } from "@/components/action-form"
 import { FormField } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
@@ -43,18 +43,27 @@ export function EditDetailsButton({
   description: string
   fields: DetailField[]
   save: (formData: FormData) => Promise<Result>
-  /** Only passed when this record may be removed. */
-  remove?: { action: (formData: FormData) => Promise<Result>; what: string }
+  /**
+   * Passed for the people who may remove a record. With `blockers`, something
+   * keeps it on the system and the button says what instead of removing.
+   */
+  remove?: { action: (formData: FormData) => Promise<Result>; what: string; blockers?: string[] }
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
+  const [whyNot, setWhyNot] = useState(false)
+  const blockers = remove?.blockers ?? []
 
   return (
     <div className="flex shrink-0 gap-2">
       <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
         <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit details
       </Button>
-      {remove ? (
+      {remove && blockers.length ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => setWhyNot(true)}>
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove
+        </Button>
+      ) : remove ? (
         <ActionForm
           action={remove.action}
           submit="Remove"
@@ -64,13 +73,30 @@ export function EditDetailsButton({
           resetOnSuccess={false}
           confirmModal={{
             title: `Remove ${remove.what}?`,
-            description: "They have nothing on record, so no figure changes. This cannot be undone.",
+            description: "Added by mistake: nothing is owed either way and no money was received or paid, so no figure changes. A copy is kept in the audit trail. This cannot be undone.",
             tone: "danger",
             confirmLabel: "Yes, remove",
           }}
         >
           <input type="hidden" name="id" value={id} />
         </ActionForm>
+      ) : null}
+
+      {remove && blockers.length ? (
+        <Dialog open={whyNot} onOpenChange={setWhyNot}>
+          <DialogContent className="max-w-md">
+            <DialogHeader className="pr-8">
+              <DialogTitle className="text-lg font-bold">{remove.what} cannot be removed yet</DialogTitle>
+              <DialogDescription>Only a record added by mistake, with nothing real on it, can be removed. This one has:</DialogDescription>
+            </DialogHeader>
+            <ul className="list-disc space-y-1.5 pl-5 text-sm">
+              {blockers.map((blocker) => (
+                <li key={blocker}>{blocker}</li>
+              ))}
+            </ul>
+            <p className="text-sm text-muted-foreground">Put those right first, or correct the name and phone with Edit details instead.</p>
+          </DialogContent>
+        </Dialog>
       ) : null}
 
       <Dialog open={open} onOpenChange={setOpen}>

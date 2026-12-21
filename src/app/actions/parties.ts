@@ -12,6 +12,7 @@ import { ConflictError, settle, shiftCustomerBalance } from "@/lib/concurrency"
 import { can } from "@/lib/permissions"
 import { displayPartyName } from "@/lib/party-key"
 import { findDuplicateSupplier } from "@/lib/supplier-identity"
+import { customerRemoval, supplierRemoval } from "@/lib/party-removal"
 import { healOpeningStockBills } from "@/lib/opening-stock-money"
 import { openingStockPurchaseWhere, payablePurchaseWhere } from "@/lib/purchase-money"
 import { isOpeningStockSupplierName } from "@/lib/upload-purchase"
@@ -270,17 +271,15 @@ export async function removeCustomer(formData: FormData) {
   const user = await requireUser()
   if (!canHardDelete(user.role)) return { error: "Only the CEO or the main admin can remove a customer." }
   const id = String(formData.get("id") || "")
-  const customer = await prisma.customer.findUnique({
-    where: { id },
-    include: { _count: { select: { sales: true, ledgerEntries: true, returns: true, swaps: true, repairs: true, imeiRecords: true } } },
-  })
-  if (!customer) return { error: "We could not find that customer." }
+  const check = await customerRemoval(id)
+  if (!check) return { error: "We could not find that customer." }
+  const { customer, blockers } = check
   if (!(await canReachBranch(user, customer.branchId))) return { error: OTHER_SHOP }
-  const history = Object.values(customer._count).some((count) => count > 0)
-  if (history || Math.abs(money(customer.currentBalance)) > 0.005) {
-    return { error: `${customer.name} has sales or money on record, so they stay on the system. Correct their details instead.` }
+  if (blockers.length) {
+    return { error: `${customer.name} stays on the system: ${blockers.join(" ")}` }
   }
   try {
+    // Their account lines go with them (they add up to nothing); a copy is kept here.
     await prisma.$transaction([
       prisma.customer.delete({ where: { id } }),
       prisma.auditLog.create({
@@ -289,8 +288,22 @@ export async function removeCustomer(formData: FormData) {
           action: "DELETE",
           entityType: "Customer",
           entityId: `${customer.name} (${customer.phone})`,
-          oldValue: JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: customer.address }),
-          newValue: JSON.stringify({ note: `Removed ${customer.name} (${customer.phone}), added by mistake. They had no sales or money on record.` }),
+          oldValue: JSON.stringify({
+            name: customer.name,
+            phone: customer.phone,
+            email: customer.email,
+            address: customer.address,
+            accountLines: customer.ledgerEntries.map((line) => ({
+              type: line.type,
+              amount: money(line.amount),
+              reference: line.reference,
+              description: line.description,
+              at: line.createdAt,
+            })),
+          }),
+          newValue: JSON.stringify({
+            note: `Removed ${customer.name} (${customer.phone}), added by mistake. Nothing was owed either way and no money was received or paid on their account.`,
+          }),
           branchId: customer.branchId,
         },
       }),
@@ -755,29 +768,30 @@ export async function removeSupplier(formData: FormData) {
   const user = await requireUser()
   if (!canHardDelete(user.role)) return { error: "Only the CEO or the main admin can remove a supplier." }
   const id = String(formData.get("id") || "")
-  const supplier = await prisma.supplier.findUnique({
-    where: { id },
-    include: { _count: { select: { purchases: true, imeiRecords: true, incomingLots: true, stockReturns: true, supplierReturnLines: true } } },
-  })
-  if (!supplier) return { error: "We could not find that supplier." }
-  const history = Object.values(supplier._count).some((count) => count > 0)
-  if (history || Math.abs(money(supplier.creditBalance)) > 0.005) {
-    return { error: `${supplier.name} has bills or goods on record, so they stay on the system. Correct their details instead.` }
+  const check = await supplierRemoval(id)
+  if (!check) return { error: "We could not find that supplier." }
+  const { supplier, blockers } = check
+  if (blockers.length) {
+    return { error: `${supplier.name} stays on the system: ${blockers.join(" ")}` }
   }
-  await prisma.$transaction([
-    prisma.supplier.delete({ where: { id } }),
-    prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        action: "DELETE",
-        entityType: "Supplier",
-        entityId: `${supplier.name} (${supplier.phone})`,
-        oldValue: JSON.stringify({ name: supplier.name, phone: supplier.phone, email: supplier.email, city: supplier.city }),
-        newValue: JSON.stringify({ note: `Removed ${supplier.name}, added by mistake. They had no bills or goods on record.` }),
-        branchId: user.branchId,
-      },
-    }),
-  ])
+  try {
+    await prisma.$transaction([
+      prisma.supplier.delete({ where: { id } }),
+      prisma.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "DELETE",
+          entityType: "Supplier",
+          entityId: `${supplier.name} (${supplier.phone})`,
+          oldValue: JSON.stringify({ name: supplier.name, phone: supplier.phone, email: supplier.email, city: supplier.city }),
+          newValue: JSON.stringify({ note: `Removed ${supplier.name}, added by mistake. They had no bills or goods on record.` }),
+          branchId: user.branchId,
+        },
+      }),
+    ])
+  } catch (error) {
+    return { error: shopError(error, "Could not remove this supplier. Nothing was changed.") }
+  }
   revalidatePath("/suppliers")
   revalidatePath("/purchases")
   return { success: true, message: `${supplier.name} removed.`, redirectTo: "/suppliers" }
