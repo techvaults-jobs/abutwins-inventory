@@ -7,6 +7,7 @@ import { EditDetailsButton } from "@/components/edit-details-button"
 import { CollectMoneyFields } from "@/components/collect-money-fields"
 import { PageHeader, StatusBadge } from "@/components/shared"
 import { formatCurrency, formatDate, money } from "@/lib/utils"
+import { formatPdfMoney } from "@/lib/books-pack"
 import { warrantyState } from "@/lib/warranty"
 import { statusLabel } from "@/lib/status"
 import { prisma } from "@/lib/prisma"
@@ -17,11 +18,14 @@ import { canApprove, canHardDelete, isShopOwner } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
 import { OpeningBalanceCard } from "./opening-balance-card"
 import { ContraPanel } from "./contra-panel"
+import { StatementDownload, type StatementData } from "./statement-download"
 import { getContraSetup } from "@/app/actions/contra"
 import { PeriodPicker } from "@/components/period-picker"
 import { linkPeriod } from "@/lib/lagos-day"
 import { summariseAccount, type AccountSummary } from "@/lib/customer-statement"
 import { customerRemoval } from "@/lib/party-removal"
+import { getAppSettings } from "@/lib/settings"
+import { letterheadFromSettings } from "@/lib/letterhead"
 
 export default async function CustomerDetailPage({
   params,
@@ -117,6 +121,41 @@ export default async function CustomerDetailPage({
     return { ...(tags[entry.type] ?? { tag: entry.type, tone: "text-muted-foreground" }), note: null as string | null }
   }
 
+  // Where each invoice stands, in the same words as Purchases below.
+  const invoiceState = (sale: (typeof customer.sales)[number]) => {
+    const back = returned.get(sale.id) ?? 0
+    if (sale.status === "CANCELLED") return { back, label: "Cancelled, not counted" }
+    const owed = dues.get(sale.id)
+    const due = owed?.due ?? 0
+    const fullyReturned = back > 0 && back >= money(sale.totalAmount) - 0.005
+    if (due > 0.005) return { back, label: `Still owed ${formatPdfMoney(due)}` }
+    if ((owed?.onAccount ?? 0) > 0.005) return { back, label: "Cleared on account" }
+    if (fullyReturned && money(sale.paidAmount) <= 0) return { back, label: "Returned, nothing owed" }
+    return { back, label: fullyReturned ? "Returned" : "Paid" }
+  }
+  const statement: StatementData = {
+    brand: letterheadFromSettings(await getAppSettings()),
+    name: customer.name,
+    phone: customer.phone,
+    shop: customer.branch.name,
+    period: window ? period.label : "All time",
+    broughtForward: window ? openingOfPeriod : null,
+    closing: closingOfPeriod,
+    summary: accountRows(summary, window ? openingOfPeriod : null),
+    lines: [...customer.ledgerEntries].reverse().map((entry) => ({
+      at: entry.createdAt.toISOString(),
+      tag: lineLabel(entry).tag,
+      description: entry.description ?? "",
+      reference: entry.reference ?? "",
+      amount: money(entry.amount),
+      balance: money(entry.balance),
+    })),
+    invoices: [...customer.sales].reverse().map((sale) => {
+      const state = invoiceState(sale)
+      return { number: sale.invoiceNumber, at: sale.saleDate.toISOString(), total: money(sale.totalAmount), returned: state.back, state: state.label }
+    }),
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -188,9 +227,12 @@ export default async function CustomerDetailPage({
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between print:hidden">
         <PeriodPicker range={period.range} from={period.from} date={period.date} allowAll />
-        <p className="text-xs text-muted-foreground">
-          {window ? `Statement for ${period.label}` : "Every money line and purchase since the account opened. Pick a period to narrow it."}
-        </p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+          <p className="text-xs text-muted-foreground">
+            {window ? `Statement for ${period.label}` : "Every money line and purchase since the account opened. Pick a period to narrow it."}
+          </p>
+          <StatementDownload data={statement} />
+        </div>
       </div>
       <AccountSummaryCard summary={summary} start={window ? openingOfPeriod : null} end={closingOfPeriod} name={customer.name} />
       <div className="grid gap-4 xl:grid-cols-2">
@@ -294,6 +336,21 @@ export default async function CustomerDetailPage({
   )
 }
 
+/** The lines that make up the balance, for the card and the downloaded statement alike. */
+function accountRows(summary: AccountSummary, start: number | null): Array<{ label: string; value: number; hint?: string }> {
+  return [
+    ...(start !== null ? [{ label: "Brought forward", value: start }] : []),
+    { label: "Opening balance (before this software)", value: summary.opening },
+    { label: "Goods bought", value: summary.bought },
+    { label: "Money paid to us", value: summary.paid },
+    { label: "Contra (paid with what we owed them)", value: summary.contra },
+    { label: "Returns that cleared what they owed", value: summary.returns },
+    { label: "Credit notes given", value: summary.creditNotes, hint: "Returns and swaps kept on their account as credit" },
+    { label: "Discounts", value: summary.discounts },
+    { label: "Corrections (cancelled sales, undone payments, moved invoices)", value: summary.other },
+  ].filter((row) => Math.abs(row.value) > 0.005 || row.label === "Goods bought" || row.label === "Money paid to us")
+}
+
 /**
  * Where the balance came from, by kind of line, adding up to the balance. For
  * a buyer who disputes what we owe them: every payment, return and credit
@@ -311,17 +368,7 @@ function AccountSummaryCard({
   end: number
   name: string
 }) {
-  const rows: Array<{ label: string; value: number; hint?: string }> = [
-    ...(start !== null ? [{ label: "Brought forward", value: start }] : []),
-    { label: "Opening balance (before this software)", value: summary.opening },
-    { label: "Goods bought", value: summary.bought },
-    { label: "Money paid to us", value: summary.paid },
-    { label: "Contra (paid with what we owed them)", value: summary.contra },
-    { label: "Returns that cleared what they owed", value: summary.returns },
-    { label: "Credit notes given", value: summary.creditNotes, hint: "Returns and swaps kept on their account as credit" },
-    { label: "Discounts", value: summary.discounts },
-    { label: "Corrections (cancelled sales, undone payments, moved invoices)", value: summary.other },
-  ].filter((row) => Math.abs(row.value) > 0.005 || row.label === "Goods bought" || row.label === "Money paid to us")
+  const rows = accountRows(summary, start)
 
   // Where the credit went. From the start, what was given less what was
   // spent at the till and what is left went against invoices they had not
