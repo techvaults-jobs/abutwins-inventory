@@ -4,6 +4,7 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
 import {
+  Wifi,
   WifiOff,
   RefreshCw,
   Database,
@@ -146,21 +147,18 @@ export function NetworkStatusIndicator() {
   const hasQueue = queue.length > 0
 
   if (!isOffline && !isReconnecting && !hasQueue) {
-    // All is well, so it takes no room on the page: a small green dot in the
-    // top bar, which opens the sync centre. It used to be a pill on a row of
-    // its own above every screen.
+    // All is well, so it takes no room on the page: a quiet signal icon in the
+    // top bar, which opens the sync centre. The Live pill beside it already
+    // pulses green; a second green dot only made two things look like one.
     const dot = (
       <button
         type="button"
         onClick={() => setDrawerOpen(true)}
-        className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-muted"
+        className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         title={`Online${network.latencyMs ? ` · ${network.latencyMs}ms` : ""}. Open the sync centre.`}
         aria-label="Online. Open the sync centre"
       >
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60 [animation-duration:2.5s]" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-        </span>
+        <Wifi className="h-[18px] w-[18px]" aria-hidden />
       </button>
     )
     return (

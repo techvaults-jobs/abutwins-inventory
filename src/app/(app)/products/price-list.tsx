@@ -11,7 +11,7 @@ import { countByStockCategory, matchesStockCategory, STOCK_CATEGORY_FILTERS } fr
 import { TablePager, usePagedRows } from "@/components/table-pager"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { formatCurrency } from "@/lib/utils"
+import { cn, formatCurrency } from "@/lib/utils"
 import { PriceEditDialog } from "./price-edit-dialog"
 import { ProductManageDialog } from "./product-manage-dialog"
 import { Settings2, Tag } from "lucide-react"
@@ -384,37 +384,37 @@ export function ProductPriceList({
         ) : null}
       </ul>
       <div className="hidden overflow-x-auto md:block">
-        <table className="w-full text-sm">
-          <thead className="text-left text-muted-foreground">
-            <tr className="border-b border-border">
-              {canPrice ? <th className="px-4 py-3">Select</th> : null}
-              <th className="px-4 py-3">Item / item code</th>
-              <th className="px-4 py-3">How it looks</th>
-              <th className="px-4 py-3">{showCost ? "Cost / lowest / sell" : "Lowest / sell"}</th>
-              {canPrice ? <th className="px-4 py-3">New sell price</th> : null}
-              {editCost ? <th className="px-4 py-3">New cost</th> : null}
-              <th className="px-4 py-3">Warranty</th>
-              <th className="px-4 py-3">Units</th>
-              {canEdit || pricesOnly ? <th className="px-4 py-3 text-right">Actions</th> : null}
+        <table className="data-table">
+          <thead>
+            <tr>
+              {canPrice ? <th className="w-10 !pr-0"><span className="sr-only">Select</span></th> : null}
+              <th>Item / item code</th>
+              <th className="whitespace-nowrap">How it looks</th>
+              <th className="text-right">Price</th>
+              {canPrice ? <th>New sell price</th> : null}
+              {editCost ? <th>New cost</th> : null}
+              <th className="text-right">Warranty</th>
+              <th className="text-right">Units</th>
+              {canEdit || pricesOnly ? <th className="text-right">Actions</th> : null}
             </tr>
           </thead>
           <tbody>
             {pager.pageRows.map((product) => {
               const chosen = Boolean(ticked[product.id])
               return (
-                <tr key={product.id} className="border-b border-border/70">
+                <tr key={product.id} className={cn(chosen && "bg-primary-soft/60")}>
                   {canPrice ? (
-                    <td className="px-4 py-3 align-top">
+                    <td className="w-10 !pr-0">
                       <input
                         type="checkbox"
-                        className="h-5 w-5"
+                        className="h-[18px] w-[18px]"
                         checked={chosen}
                         onChange={(event) => setTick(product, event.target.checked)}
                         aria-label={`Select ${product.name}`}
                       />
                     </td>
                   ) : null}
-                  <td className="px-4 py-3">
+                  <td className="min-w-[12rem]">
                     <p className="font-medium">{product.name}</p>
                     <p className="text-xs text-muted-foreground">
                       {product.sku} · {product.brand}
@@ -424,15 +424,16 @@ export function ProductPriceList({
                       {` · ${trackingLabel(product.tracking)}`}
                     </p>
                   </td>
-                  <td className="px-4 py-3">
+                  <td>
                     <StatusBadge value={product.condition} />
                   </td>
-                  <td className="px-4 py-3">
-                    {showCost ? `${formatCurrency(product.costPrice)} / ` : ""}
-                    {formatCurrency(product.minimumPrice)} / {formatCurrency(product.sellingPrice)}
+                  <td className="whitespace-nowrap text-right tabular-nums">
+                    <p className="font-semibold">{formatCurrency(product.sellingPrice)}</p>
+                    <p className="text-xs text-muted-foreground">Lowest {formatCurrency(product.minimumPrice)}</p>
+                    {showCost ? <p className="text-xs text-muted-foreground">Cost {formatCurrency(product.costPrice)}</p> : null}
                   </td>
                   {canPrice ? (
-                    <td className="px-4 py-3">
+                    <td className="min-w-[7rem]">
                       <Input
                         type="number"
                         min={1}
@@ -440,13 +441,14 @@ export function ProductPriceList({
                         disabled={!chosen}
                         value={prices[product.id] ?? ""}
                         onChange={(event) => setPrices((prev) => ({ ...prev, [product.id]: event.target.value }))}
-                        placeholder="New sell price"
+                        placeholder={chosen ? "₦ price" : "Tick first"}
+                        className="h-10"
                         aria-label={`New sell price for ${product.name}`}
                       />
                     </td>
                   ) : null}
                   {editCost ? (
-                    <td className="px-4 py-3">
+                    <td className="min-w-[7rem]">
                       <Input
                         type="number"
                         min={0}
@@ -454,15 +456,16 @@ export function ProductPriceList({
                         disabled={!chosen}
                         value={costs[product.id] ?? ""}
                         onChange={(event) => setCosts((prev) => ({ ...prev, [product.id]: event.target.value }))}
-                        placeholder="New cost"
+                        placeholder={chosen ? "₦ cost" : "Tick first"}
+                        className="h-10"
                         aria-label={`New cost for ${product.name}`}
                       />
                     </td>
                   ) : null}
-                  <td className="px-4 py-3">{product.warrantyDays} days</td>
-                  <td className="px-4 py-3">{product.units}</td>
+                  <td className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{product.warrantyDays} days</td>
+                  <td className="text-right font-medium tabular-nums">{product.units}</td>
                   {canEdit ? (
-                    <td className="px-4 py-3 text-right">
+                    <td className="text-right">
                       <Button
                         type="button"
                         size="sm"
@@ -476,7 +479,7 @@ export function ProductPriceList({
                     </td>
                   ) : null}
                   {pricesOnly ? (
-                    <td className="px-4 py-3 text-right">
+                    <td className="text-right">
                       <Button
                         type="button"
                         size="sm"

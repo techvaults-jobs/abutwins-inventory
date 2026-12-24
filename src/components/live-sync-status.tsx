@@ -53,10 +53,15 @@ export function LiveSyncStatus() {
       title={title}
       aria-label={title}
       className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-small ease-standard",
+        "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-small ease-standard",
         waiting
           ? "border-warning/40 bg-warning-soft text-warning hover:bg-warning/15"
-          : "border-success/25 bg-success-soft text-success hover:bg-success/15"
+          : "border-success/25 bg-success-soft text-success hover:bg-success/15",
+        // On a phone the word is hidden and every button is 44px tall, so the
+        // pill would stand as a tall capsule: it becomes a plain icon button
+        // with just the dot, like its neighbours in the bar.
+        !waiting &&
+          "w-10 rounded-lg border-transparent bg-transparent px-0 hover:bg-muted sm:w-auto sm:rounded-full sm:border-success/25 sm:bg-success-soft sm:px-2.5 sm:hover:bg-success/15"
       )}
     >
       {syncing ? (

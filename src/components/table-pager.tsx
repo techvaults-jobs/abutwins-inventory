@@ -68,27 +68,38 @@ export function TablePager({
 }) {
   if (total === 0) return null
 
+  const one = noun.endsWith("ies") ? `${noun.slice(0, -3)}y` : noun.replace(/s$/, "")
+  // Everything fits on the smallest page: paging controls would do nothing, so
+  // the footer is just the count. Short report cards used to carry a full
+  // Previous / Next bar under two rows.
+  const fits = pageCount === 1 && total <= PAGE_SIZE_OPTIONS[0]
   const summary =
-    total === 1
-      ? `1 ${noun.replace(/s$/, "")}`
-      : `Showing ${start}–${end} of ${total} ${noun}`
+    total === 1 ? `1 ${one}` : fits ? `${total} ${noun}` : `Showing ${start}–${end} of ${total} ${noun}`
+
+  if (fits) {
+    return (
+      <div className={cn("border-t border-border bg-muted/20 px-4 py-2.5", className)}>
+        <p className="text-xs text-muted-foreground tabular-nums">{summary}</p>
+      </div>
+    )
+  }
 
   return (
     <div
       className={cn(
-        "flex flex-col gap-3 border-t border-border bg-muted/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between",
+        "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-muted/20 px-4 py-3",
         className
       )}
     >
-      <p className="text-sm text-muted-foreground">{summary}</p>
+      <p className="whitespace-nowrap text-sm text-muted-foreground tabular-nums">{summary}</p>
       <div className="flex flex-wrap items-center gap-2">
         {onPageSizeChange ? (
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span className="whitespace-nowrap">Rows per page</span>
+            <span className="hidden whitespace-nowrap sm:inline">Rows per page</span>
             <Select
               value={String(pageSize)}
               onChange={(event) => onPageSizeChange(Number(event.target.value))}
-              className="h-9 w-[4.5rem]"
+              className="h-9 w-[5.25rem] pl-3"
               aria-label="How many rows to show on each page"
             >
               {PAGE_SIZE_OPTIONS.map((option) => (

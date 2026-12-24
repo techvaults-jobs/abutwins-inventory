@@ -24,12 +24,15 @@ export function SectionTabs({ allowedHrefs }: { allowedHrefs: string[] }) {
   if (children.length < 2) return null
 
   const activeHref = activeChildHref(pathname, children)
-  const active = children.find((child) => child.href === activeHref)
 
+  // A segmented control, not a row of buttons: the page's own main action is
+  // the one solid blue thing on screen, and the tab you are on is the raised
+  // white segment. Each section's hint is its tooltip; the page heading below
+  // already says what the screen is for.
   return (
-    <div className="py-2.5">
+    <div className="pb-1 pt-2.5">
       <div
-        className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-border bg-card p-1.5 shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-muted p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="tablist"
         aria-label={`${area.parent.name} sections`}
       >
@@ -42,27 +45,20 @@ export function SectionTabs({ allowedHrefs }: { allowedHrefs: string[] }) {
               href={child.href}
               role="tab"
               aria-selected={isActive}
+              title={child.hint}
               className={cn(
-                "flex shrink-0 items-center gap-2 rounded-lg border px-3.5 py-2.5 text-sm font-bold transition-all",
+                "flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-[background-color,color,box-shadow] duration-small ease-standard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isActive
-                  ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                  : "border-transparent bg-muted/70 text-foreground hover:border-border hover:bg-card"
+                  ? "bg-card text-foreground shadow-[0_1px_2px_rgb(15_23_42_/_0.08),0_1px_3px_rgb(15_23_42_/_0.06)] dark:bg-secondary"
+                  : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
               )}
             >
-              {Icon ? (
-                <Icon
-                  className={cn(
-                    "h-4 w-4 shrink-0",
-                    isActive ? "text-primary-foreground" : "text-foreground/70"
-                  )}
-                />
-              ) : null}
+              {Icon ? <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-primary" : "opacity-70")} /> : null}
               <span className="whitespace-nowrap">{child.name}</span>
             </Link>
           )
         })}
       </div>
-      {active?.hint ? <p className="mt-1.5 px-1 text-xs text-muted-foreground">{active.hint}</p> : null}
     </div>
   )
 }
