@@ -264,7 +264,7 @@ export function DataTable<T>({
                           type="button"
                           onClick={() => cycleSort(column.id)}
                           className={cn(
-                            "inline-flex items-center gap-1 uppercase tracking-[0.06em] transition-colors hover:text-foreground",
+                            "inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-[0.06em] transition-colors hover:text-foreground",
                             active && "text-foreground",
                             column.align === "right" && "flex-row-reverse"
                           )}

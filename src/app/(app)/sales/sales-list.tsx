@@ -304,7 +304,19 @@ export function SalesList({
       id: "when",
       header: "When",
       sortValue: (sale) => sale.saleDate,
-      cell: (sale) => <span className="whitespace-nowrap tabular-nums">{formatShopWhen(sale.saleDate)}</span>,
+      // Day over time: one line was the widest cell in the row and pushed
+      // Payment off the edge of a laptop screen.
+      cell: (sale) => {
+        const when = formatShopWhen(sale.saleDate)
+        const cut = when.lastIndexOf(", ")
+        if (cut < 0) return <span className="whitespace-nowrap tabular-nums">{when}</span>
+        return (
+          <div className="whitespace-nowrap tabular-nums leading-tight">
+            <p>{when.slice(0, cut)}</p>
+            <p className="text-xs text-muted-foreground">{when.slice(cut + 2)}</p>
+          </div>
+        )
+      },
     },
     {
       id: "buyer",
@@ -325,7 +337,7 @@ export function SalesList({
       hideBelow: "lg",
       sortValue: (sale) => sale.branch.name,
       cell: (sale) => (
-        <span className="whitespace-nowrap" title={sale.branch.name}>
+        <span className="block max-w-[9rem] truncate" title={sale.branch.name}>
           {sale.branch.name}
         </span>
       ),

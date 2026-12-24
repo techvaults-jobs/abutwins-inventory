@@ -347,7 +347,7 @@ body {
   }
 
   .data-table th {
-    @apply px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground;
+    @apply px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground;
   }
 
   .data-table tbody tr {
@@ -355,7 +355,18 @@ body {
   }
 
   .data-table td {
-    @apply px-4 py-3 align-middle;
+    @apply px-3 py-3 align-middle;
+  }
+
+  /* Tighter between columns, but the outer edge keeps the card's 16px. */
+  .data-table th:first-child,
+  .data-table td:first-child {
+    @apply pl-4;
+  }
+
+  .data-table th:last-child,
+  .data-table td:last-child {
+    @apply pr-4;
   }
 
   .data-table tbody tr:hover {
