@@ -62,6 +62,8 @@ import { customersOwing } from "@/lib/owed"
 import { NO_REACH, reportReach, type ReportReach } from "@/lib/report-reach"
 import { displayPartyName, partyNameKey } from "@/lib/party-key"
 import { readLogo } from "@/lib/logo"
+import { customerPayOutCategory, customerPayOutWhere } from "@/lib/customer-payouts"
+import { CREDIT_PAYOUT_PREFIX } from "@/lib/credit-payout"
 
 function emptyFinance() {
   return {
@@ -423,7 +425,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       type: "EXPENSE",
       // Return refunds and Swap Deal pay-outs. Supplier payments are left out:
       // they are already in supplierPayments.
-      OR: [{ reference: { startsWith: "RTN-" } }, { description: { startsWith: "Swap payable" } }, ownerMoneyOutWhere],
+      OR: [...(customerPayOutWhere.OR ?? []), ownerMoneyOutWhere],
     },
     include: { branch: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
@@ -439,11 +441,7 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       date: entry.createdAt,
       branch: entry.branch.name,
       type: "OUT",
-      category: entry.description?.startsWith("Swap payable")
-        ? "Swap Deal pay-out"
-        : entry.description?.startsWith(OWNER_OUT_NOTE)
-          ? "Owner's money taken out"
-          : "Refund on a return",
+      category: entry.description?.startsWith(OWNER_OUT_NOTE) ? "Owner's money taken out" : customerPayOutCategory(entry),
       description: entry.description || entry.reference || "Refund",
       amount,
     })
@@ -471,7 +469,11 @@ export async function getFinance({ withLedger = false }: { withLedger?: boolean 
       date: entry.createdAt,
       branch: entry.branch.name,
       type: "OUT",
-      category: entry.description?.startsWith(OWNER_OUT_NOTE) ? "Owner's money taken out" : "Cash pay-out",
+      category: entry.description?.startsWith(OWNER_OUT_NOTE)
+        ? "Owner's money taken out"
+        : entry.reference?.startsWith(CREDIT_PAYOUT_PREFIX)
+          ? "Credit paid out to a customer"
+          : "Cash pay-out",
       description: entry.description || entry.reference || "Cash pay-out",
       amount,
     })
@@ -1010,7 +1012,7 @@ export async function getBankAccountLedger(bankAccountId: string) {
       bankAccountId,
       account: "BANK",
       type: "EXPENSE",
-      OR: [{ reference: { startsWith: "RTN-" } }, { description: { startsWith: "Swap payable" } }, ownerMoneyOutWhere],
+      OR: [...(customerPayOutWhere.OR ?? []), ownerMoneyOutWhere],
     },
     include: { branch: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
@@ -1020,11 +1022,7 @@ export async function getBankAccountLedger(bankAccountId: string) {
       id: `out-${entry.id}`,
       date: entry.createdAt,
       type: "OUT",
-      category: entry.description?.startsWith("Swap payable")
-        ? "Swap Deal pay-out"
-        : entry.description?.startsWith(OWNER_OUT_NOTE)
-          ? "Owner's money taken out"
-          : "Refund on a return",
+      category: entry.description?.startsWith(OWNER_OUT_NOTE) ? "Owner's money taken out" : customerPayOutCategory(entry),
       description: entry.description || entry.reference || "Payment out",
       amount: money(entry.amount),
       reference: entry.reference,

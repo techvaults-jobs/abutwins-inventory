@@ -303,6 +303,7 @@ const PAGES: Array<
       "Tap Still owing to see who to call for payment.",
       "Open a customer to see what they still owe and their invoices.",
       "If you can collect, post a payment on that person. Cash, bank, or both in one save.",
+      "PAY THE CUSTOMER THEIR CREDIT (Accountant, CEO, main admin): when we owe a customer (a minus balance) and they want the money instead of goods, open their page and use Pay the customer their credit. Type the amount (never more than we owe them), pick the till or a bank (with the transfer reference) and say why. The money comes off the till or that bank, their balance comes back towards nought by the same amount, and the line shows on their statement as Credit paid out to them. A cash pay-out is refused when the till on the books holds less; pay by bank instead.",
     ],
     watch: ["Do not invent dummy buyers for live cash. If it is not a real person, do not put them on the system."],
     cannot: ["A walk-in with no name cannot start a return."],

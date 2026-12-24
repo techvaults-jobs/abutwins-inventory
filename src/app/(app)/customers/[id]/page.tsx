@@ -14,16 +14,18 @@ import { prisma } from "@/lib/prisma"
 import { returnedValueBySale } from "@/lib/returned-value"
 import { invoiceDues } from "@/lib/account-settled"
 import { cn } from "@/lib/utils"
-import { canApprove, canHardDelete, isShopOwner } from "@/lib/rbac"
+import { canApprove, canHardDelete, canManageFinance, isShopOwner } from "@/lib/rbac"
 import { requireUser } from "@/lib/session"
 import { OpeningBalanceCard } from "./opening-balance-card"
 import { ContraPanel } from "./contra-panel"
+import { PayCreditCard } from "./pay-credit-card"
 import { StatementDownload, type StatementData } from "./statement-download"
 import { getContraSetup } from "@/app/actions/contra"
 import { PeriodPicker } from "@/components/period-picker"
 import { linkPeriod } from "@/lib/lagos-day"
 import { summariseAccount, type AccountSummary } from "@/lib/customer-statement"
 import { customerRemoval } from "@/lib/party-removal"
+import { CREDIT_PAYOUT_PREFIX } from "@/lib/credit-payout"
 import { getAppSettings } from "@/lib/settings"
 import { letterheadFromSettings } from "@/lib/letterhead"
 
@@ -61,6 +63,7 @@ export default async function CustomerDetailPage({
   const closingOfPeriod = window ? (allEntries.length ? money(allEntries[0].balance) : openingOfPeriod) : money(found.currentBalance)
   const me = await requireUser()
   const mayChangeLimit = isShopOwner(me.role) || (await canApprove(me.role))
+  const mayPayOut = await canManageFinance(me.role)
   // The CEO and the main admin can remove someone added by mistake; when
   // something keeps them on the system, the button says what.
   const removal = canHardDelete(me.role) ? await customerRemoval(customer.id) : null
@@ -106,6 +109,9 @@ export default async function CustomerDetailPage({
       return entry.type === "PAYMENT"
         ? { tag: "Contra (what we owed them)", tone: "text-success", note: null as string | null }
         : { tag: "Contra undone", tone: "text-warning", note: null as string | null }
+    }
+    if (entry.reference?.startsWith(CREDIT_PAYOUT_PREFIX)) {
+      return { tag: "Credit paid out to them", tone: "text-danger", note: null as string | null }
     }
     if (entry.type === "ADJUSTMENT" && entry.reference?.startsWith("OBAL")) {
       return { tag: "Opening balance", tone: "text-warning", note: null as string | null }
@@ -194,7 +200,7 @@ export default async function CustomerDetailPage({
             <p className="text-2xl font-semibold tabular-nums">{formatSignedBalance(money(customer.currentBalance))}</p>
             <p className="text-sm font-medium">
               {balanceMeaning(money(customer.currentBalance))}
-              {money(customer.currentBalance) < -0.005 ? ". It is a credit note they can spend at the till." : ""}
+              {money(customer.currentBalance) < -0.005 ? ". They can spend it at the till, or be paid it in money." : ""}
             </p>
             <p className="text-xs text-muted-foreground">No sign means they owe us. A minus means we owe them.</p>
             <p className="text-xs text-muted-foreground">Credit limit {formatCurrency(money(customer.creditLimit))}</p>
@@ -216,6 +222,9 @@ export default async function CustomerDetailPage({
               <CollectMoneyFields banks={banks} allowSplit downPayment={{ owing: money(customer.currentBalance) }} />
             </ActionForm>
           </div>
+          {mayPayOut && money(customer.currentBalance) < -0.005 ? (
+            <PayCreditCard key={money(customer.currentBalance)} customerId={customer.id} customerName={customer.name} credit={money(-money(customer.currentBalance))} banks={banks} />
+          ) : null}
           <ContraPanel
             customer={{ id: customer.id, name: customer.name, owing: money(customer.currentBalance) }}
             allowed={contra.allowed}
@@ -347,6 +356,7 @@ function accountRows(summary: AccountSummary, start: number | null): Array<{ lab
     { label: "Returns that cleared what they owed", value: summary.returns },
     { label: "Credit notes given", value: summary.creditNotes, hint: "Returns and swaps kept on their account as credit" },
     { label: "Discounts", value: summary.discounts },
+    { label: "Credit paid out to them in money", value: summary.paidOut, hint: "What we owed them, handed over from the till or a bank" },
     { label: "Corrections (cancelled sales, undone payments, moved invoices)", value: summary.other },
   ].filter((row) => Math.abs(row.value) > 0.005 || row.label === "Goods bought" || row.label === "Money paid to us")
 }
@@ -376,12 +386,13 @@ function AccountSummaryCard({
   // credit gone missing.
   const given = -Math.min(0, summary.creditNotes)
   const left = Math.max(0, -end)
-  const againstDebt = money(given + summary.paidAhead + summary.openingCredit - summary.creditUsed - left)
+  const againstDebt = money(given + summary.paidAhead + summary.openingCredit - summary.creditUsed - summary.paidOut - left)
   const credit: Array<{ label: string; value: string; total?: boolean }> = [
     { label: "Credit notes given (returns and swaps)", value: formatCurrency(given) },
     ...(summary.paidAhead > 0.005 ? [{ label: "Paid ahead (down payments, money over what they owed)", value: formatCurrency(summary.paidAhead) }] : []),
     ...(summary.openingCredit > 0.005 ? [{ label: "Owed to them before this software", value: formatCurrency(summary.openingCredit) }] : []),
     { label: "Spent at the till on purchases", value: `−${formatCurrency(summary.creditUsed)}` },
+    ...(summary.paidOut > 0.005 ? [{ label: "Paid out to them in money", value: `−${formatCurrency(summary.paidOut)}` }] : []),
     ...(start === null && againstDebt > 0.005 ? [{ label: "Paid off invoices they still owed on", value: `−${formatCurrency(againstDebt)}` }] : []),
     ...(start === null ? [{ label: "Left to spend", value: formatCurrency(left), total: true }] : []),
   ]

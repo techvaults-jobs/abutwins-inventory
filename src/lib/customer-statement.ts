@@ -1,4 +1,5 @@
 import { money } from "@/lib/utils"
+import { CREDIT_PAYOUT_PREFIX } from "@/lib/credit-payout"
 
 /**
  * A customer's account in a few figures: where the balance came from, line by
@@ -7,6 +8,8 @@ import { money } from "@/lib/utils"
  *
  * Every line moves the balance by its amount, except a refund paid out in
  * money, which hands back what they paid and does not change what they owe.
+ * Credit paid out on the account (CPO-) is different: it settles what we owed
+ * them, so it does move the balance, back towards nought.
  * Old return lines were written as "Refund" even when nothing was paid back;
  * those did clear debt, so they count with the returns.
  */
@@ -33,6 +36,8 @@ export type AccountSummary = {
   creditNotes: number
   discounts: number
   other: number
+  /** Credit we owed them, paid to them in money (CPO- lines). Moves the balance. */
+  paidOut: number
   /** Money handed back to them (cash or bank). Information only. */
   refunded: number
   /** Part of what they bought paid from their credit, not money. */
@@ -57,7 +62,7 @@ export function summariseAccount(args: {
   paidBack: Set<string | null>
   sales: Array<{ creditNoteUsed: unknown; status: string }>
 }): AccountSummary {
-  const sum = { opening: 0, bought: 0, paid: 0, contra: 0, returns: 0, creditNotes: 0, discounts: 0, other: 0, refunded: 0 }
+  const sum = { opening: 0, bought: 0, paid: 0, contra: 0, returns: 0, creditNotes: 0, discounts: 0, other: 0, paidOut: 0, refunded: 0 }
   let paidAhead = 0
   let openingCredit = 0
   for (const line of args.lines) {
@@ -68,7 +73,8 @@ export function summariseAccount(args: {
     if (line.type === "REFUND") {
       if (ref.startsWith("RTN-") && !args.paidBack.has(ref)) sum.returns += amount
       else sum.refunded += -amount
-    } else if (ref.startsWith("CTR-")) sum.contra += amount
+    } else if (ref.startsWith(CREDIT_PAYOUT_PREFIX)) sum.paidOut += amount
+    else if (ref.startsWith("CTR-")) sum.contra += amount
     else if (line.type === "ADJUSTMENT" && ref.startsWith("OBAL")) sum.opening += amount
     else if (line.type === "SALE") sum.bought += amount
     else if (line.type === "PAYMENT") sum.paid += amount
@@ -87,7 +93,8 @@ export function summariseAccount(args: {
       rounded.returns +
       rounded.creditNotes +
       rounded.discounts +
-      rounded.other
+      rounded.other +
+      rounded.paidOut
   )
   const creditUsed = money(
     args.sales.filter((sale) => sale.status !== "CANCELLED").reduce((total, sale) => total + money(sale.creditNoteUsed), 0)
